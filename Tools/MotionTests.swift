@@ -14,6 +14,7 @@ struct MotionTests {
         reportedDirection()
         trains()
         nextVehicles()
+        sharedMetroBoarding()
         demoAndSharedTrack()
         print("Motion tests passed")
     }
@@ -162,6 +163,17 @@ struct MotionTests {
         let finishing = ending.markers(at: start.addingTimeInterval(50), demo: false)
         precondition((1...99).contains(finishing.first!.point.y), "Finish the trip after the last listed station")
         precondition(ending.markers(at: start.addingTimeInterval(130), demo: false).isEmpty)
+        ending.update([], line: "BART", at: start.addingTimeInterval(421))
+        precondition(ending.retainedTrainCountForTesting == 0, "Discard a completed run after it leaves the map")
+
+        var stale = Motion(tracks: [track])
+        stale.update([run("stale", 0, [("M10", 0), ("M20", 120)])], line: "BART", at: start)
+        let restoredAt = start.addingTimeInterval(421)
+        stale.update([run("stale", 0, [("M10", 0), ("M20", 120)])], line: "BART", at: start)
+        precondition(stale.markers(at: restoredAt, demo: false).isEmpty,
+                     "Restoring runs with their original receipt time must not show stale markers")
+        stale.update([], line: "BART", at: restoredAt)
+        precondition(stale.retainedTrainCountForTesting == 0, "Discard expired runs during restoration")
     }
 
     private static func nextVehicles() {
@@ -179,6 +191,49 @@ struct MotionTests {
                      "Choose the closest vehicle still approaching, once per direction")
         precondition(roles(motion.focus(lat: 1, lon: 1)).values.allSatisfy { $0 == .other }, "Ignore distant routes")
         precondition(roles(nil).values.allSatisfy { $0 == .normal })
+    }
+
+    private static func metroTrack(_ id: String, mode: String, firstID: String) -> Track {
+        let first = Stop(id: firstID, name: "Shared Station", lat: 0, lon: 0.002)
+        let last = Stop(id: "\(id)-last", name: "Outer Station", lat: 0, lon: 0.004)
+        let shape: [[Double]] = [[0, 0], [0, 0.002], [0, 0.004]]
+        let line = Line(id: id, name: id, mode: mode, patterns: [
+            Pattern(destination: "Outer", stops: [first, last], shape: shape),
+            Pattern(destination: "Inner", stops: [last, first], shape: shape.reversed()),
+        ])
+        return Track(line: line, vertices: [.zero, CGPoint(x: 100, y: 0)], stops: [
+            MapStop(name: first.name, point: CGPoint(x: 50, y: 0), kind: .station),
+            MapStop(name: last.name, point: CGPoint(x: 100, y: 0), kind: .station),
+        ])
+    }
+
+    private static func sharedMetroBoarding() {
+        func make(_ jStop: String, _ kStop: String) -> Motion {
+            Motion(tracks: [
+                metroTrack("J", mode: "metro", firstID: jStop),
+                metroTrack("K", mode: "metro", firstID: kStop),
+                metroTrack("F", mode: "muni", firstID: jStop),
+                metroTrack("B-Y", mode: "bart", firstID: jStop),
+                metroTrack("14", mode: "bus", firstID: jStop),
+            ])
+        }
+        func check(_ sharedID: String, expectedNext: Int, label: String) {
+            let jStop = sharedID == "different" ? "J-\(sharedID)" : sharedID
+            let kStop = sharedID == "different" ? "K-\(sharedID)" : sharedID
+            var motion = make(jStop, kStop)
+            motion.update([
+                fix("j", line: "J", lon: 0.001), fix("k", line: "K", lon: 0.0015),
+                fix("f", line: "F", lon: 0.0015), fix("bart", line: "B-Y", lon: 0.0015),
+                fix("bus", line: "14", lon: 0.0015),
+            ], at: start)
+            let markers = motion.markers(at: start, demo: false, focus: motion.focus(lat: 0, lon: 0.0023))
+            let nextLines = markers.filter { $0.role == .next }.map { $0.line.id }
+            precondition(nextLines.count == expectedNext, "\(label): \(nextLines)")
+            precondition(markers.filter { $0.role == .next && ["F", "B-Y", "14"].contains($0.line.id) }.count == 3,
+                         "F, BART and buses keep independent route emphasis")
+        }
+        check("shared", expectedNext: 4, label: "Shared Metro boarding stop gets one next vehicle across J/K")
+        check("different", expectedNext: 5, label: "Distinct Metro stop IDs keep independent next vehicles")
     }
 
     private static func demoAndSharedTrack() {

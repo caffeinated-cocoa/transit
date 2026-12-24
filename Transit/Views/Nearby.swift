@@ -94,7 +94,7 @@ struct Nearby: View {
     let locator: Locator
     let lines: [Line]
     let observations: [VehicleObservation]
-    let runs: [TrainRun]
+    let runs: (Date) -> [TrainRun]
     let demo: Bool
     var places: [Place] = []
 
@@ -161,7 +161,7 @@ struct Nearby: View {
         if let origin {
             let all = Departures.boards(lat: origin.lat, lon: origin.lon, lines: lines,
                                         observations: demo ? [] : observations,
-                                        runs: demo ? [] : runs, now: now)
+                                        runs: demo ? [] : runs(now), now: now)
             let boards = all.filter { $0.downtown == downtown }
             List {
                 Section {

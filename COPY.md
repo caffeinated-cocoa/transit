@@ -11,13 +11,14 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 - Search lines
 - Muni Metro · Streetcar · Bus · Cable Car · BART · Caltrain
 - [line name] + Rapid
+- Daly City ↔ Embarcadero
 - Save · Cancel
 - About and notices · Notices · Done
 - No location access needed. Places are saved on this device.
 
 ## Map
 
-- Lines · Nearby · Reset map view
+- Lines · Nearby · Show whole network · Center near me
 - [line name] / To [destination] / [count] × To [destination] / Direction unavailable
 - Demo · Updating · Live · Partly live · Offline
 - Transit data · OK

@@ -31,19 +31,31 @@ struct Drawing {
         var captions = geographicCaptions(stations: stations, unit: unit, scale: scale, ink: ink)
 
         let samples = tracks.map { sample($0.points, pitch: 8) }
+        let shared = SharedCorridor.layout(on: tracks)
+        for corridor in shared.corridors {
+            let shape = path(corridor.points)
+            context.stroke(shape, with: .color(ink.land), style: StrokeStyle(
+                lineWidth: 9, lineCap: .round, lineJoin: .round))
+            context.stroke(shape, with: .color(dark ? rgb(0x9BAEB4) : rgb(0x596D76)), style: StrokeStyle(
+                lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+        }
         // Buses sit above the rail bundle so a chosen route stays traceable through junctions.
         let drawOrder = tracks.filter { $0.line.mode != "bus" } + tracks.filter { $0.line.mode == "bus" }
         for track in drawOrder {
-            let shape = path(track.points)
-            context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 6.4, lineCap: .round, lineJoin: .round))
-            context.stroke(shape, with: .color(routeColor(track.line, in: context, dark: dark)), style: StrokeStyle(
-                lineWidth: 4.4, lineCap: .round, lineJoin: .round
-            ))
+            for points in shared.branches[track.line.id] ?? [track.points] {
+                let shape = path(points)
+                context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 6.4, lineCap: .round, lineJoin: .round))
+                context.stroke(shape, with: .color(routeColor(track.line, in: context, dark: dark)), style: StrokeStyle(
+                    lineWidth: 4.4, lineCap: .round, lineJoin: .round
+                ))
+            }
             reserveTrack(track.points, in: &terrain)
         }
         for (index, track) in tracks.enumerated() {
             let color = routeColor(track.line, in: context, dark: dark)
-            captions += routeCaptions(index: index, track: track, samples: samples, color: color, unit: unit, scale: scale, context: context)
+            let branches = shared.branches[track.line.id]?.flatMap { sample($0, pitch: 8) }
+            captions += routeCaptions(index: index, track: track, samples: samples, branchSamples: branches,
+                                      color: color, unit: unit, scale: scale, context: context)
         }
         captions += nearbyLandmarkCaptions(samples: samples, stations: stations, unit: unit, scale: scale, ink: ink)
 
@@ -335,8 +347,8 @@ struct Drawing {
             let end = max(2.2, projections.max() ?? 0)
             let top = min(0, cross.min() ?? 0)
             let bottom = max(0, cross.max() ?? 0)
-            // Members that do not line up (Balboa Park) become linked dots, not one large blob.
-            if bottom - top > 9 {
+            // Members that do not line up (Balboa Park and Church) become linked dots, not one large blob.
+            if bottom - top > 5 {
                 let ordered = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
                 let link = path(ordered)
                 context.stroke(link, with: .color(ink.rim), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
@@ -414,10 +426,10 @@ struct Drawing {
 
     /// One badge per route, on the stretch farthest from other routes (termini win ties).
     private static func routeCaptions(
-        index: Int, track: Track, samples: [[Sample]], color: Color,
+        index: Int, track: Track, samples: [[Sample]], branchSamples: [Sample]?, color: Color,
         unit: CGFloat, scale: CGFloat, context: GraphicsContext
     ) -> [Caption] {
-        let own = samples[index]
+        let own = branchSamples ?? samples[index]
         guard !own.isEmpty else { return [] }
         let others = samples.enumerated().filter { $0.offset != index }.flatMap { $0.element.map(\.point) }
         let badge = track.line.mode == "bart" ? "BART" : track.line.badge

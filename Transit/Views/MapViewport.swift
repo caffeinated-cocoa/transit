@@ -23,6 +23,8 @@ struct MapViewport: View {
     @State private var pan: CGSize = .zero
     @State private var gestureZoom: CGFloat = 1
     @State private var gesturePan: CGSize = .zero
+    @State private var positionedForRider = false
+    @State private var manuallyNavigated = false
 
     private var dark: Bool { colorScheme == .dark }
     private var effectiveZoom: CGFloat { min(max(zoom * gestureZoom, 1), 5) }
@@ -42,7 +44,7 @@ struct MapViewport: View {
                     context.scaleBy(x: currentScale, y: currentScale)
                     context.translateBy(x: -bounds.midX, y: -bounds.midY)
                     Drawing.base(&context, tracks: tracks, places: places, location: location, scale: currentScale, dark: dark,
-                                 covered: effectiveZoom == 1 ? controls(in: context.clipBoundingRect, scale: currentScale) : [])
+                                 covered: controls(in: context.clipBoundingRect, scale: currentScale))
                 }
                 TimelineView(.animation(minimumInterval: reduceMotion ? 10 : 1.0 / 30,
                                         paused: scenePhase != .active || Self.galleryTime != nil)) { timeline in
@@ -60,6 +62,7 @@ struct MapViewport: View {
                     .gesture(
                         MagnifyGesture()
                             .onChanged { value in
+                                manuallyNavigated = true
                                 let nextZoom = min(max(zoom * value.magnification, 1), 5)
                                 let anchor = CGPoint(x: value.startAnchor.x * viewSize.width, y: value.startAnchor.y * viewSize.height)
                                 let ratio = nextZoom / zoom
@@ -84,6 +87,7 @@ struct MapViewport: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8)
                             .onChanged { value in
+                                manuallyNavigated = true
                                 guard zoom > 1 else { return }
                                 gesturePan = clampedPan(
                                     CGSize(width: pan.width + value.translation.width, height: pan.height + value.translation.height),
@@ -105,6 +109,7 @@ struct MapViewport: View {
                             .onEnded { result in
                                 switch result {
                                 case .first(let value):
+                                    manuallyNavigated = true
                                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                                         if zoom > 1.2 {
                                             zoom = 1
@@ -135,29 +140,62 @@ struct MapViewport: View {
                     )
                     .ignoresSafeArea()
 
-                if effectiveZoom > 1.02 {
+                if effectiveZoom > 1.02 || self.focus != nil {
                     Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { zoom = 1; pan = .zero }
+                        manuallyNavigated = true
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            if effectiveZoom > 1.02 {
+                                zoom = 1
+                                pan = .zero
+                            } else {
+                                centerOnRider(fit: fit, bounds: bounds, size: viewSize)
+                            }
+                        }
                     } label: {
-                        Image(systemName: "location.north")
+                        Image(systemName: effectiveZoom > 1.02 ? "arrow.up.left.and.arrow.down.right" : "location")
                             .font(.system(size: 15, weight: .semibold))
                             .frame(width: 42, height: 42)
                             .background(.regularMaterial, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .padding(.trailing, 18)
-                    .accessibilityLabel("Reset map view")
+                    .accessibilityLabel(effectiveZoom > 1.02 ? "Show whole network" : "Center near me")
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
+            .onChange(of: focusKey, initial: true) {
+                guard self.focus != nil, !positionedForRider, !manuallyNavigated else { return }
+                centerOnRider(fit: fit, bounds: bounds, size: viewSize)
+                positionedForRider = true
+            }
         }
+    }
+
+    private var focusKey: String {
+        focus.map { "\($0.latitude),\($0.longitude)" } ?? ""
+    }
+
+    private func centerOnRider(fit: CGFloat, bounds: CGRect, size: CGSize) {
+        guard let focus else { return }
+        let point = Schematic.project(lat: focus.latitude, lon: focus.longitude)
+        zoom = 1.65
+        gestureZoom = 1
+        gesturePan = .zero
+        pan = clampedPan(
+            CGSize(width: (bounds.midX - point.x) * fit * zoom,
+                   height: (bounds.midY - point.y) * fit * zoom),
+            zoom: zoom, fit: fit, bounds: bounds, size: size
+        )
     }
 
     /// The two buttons at the top, in artwork coordinates.
     private func controls(in visible: CGRect, scale: CGFloat) -> [CGRect] {
         let size = CGSize(width: 130 / scale, height: 118 / scale)
         return [visible.minX, visible.maxX - size.width].map { CGRect(origin: CGPoint(x: $0, y: visible.minY), size: size) }
+            + [CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: 62 / scale),
+               CGRect(x: visible.midX - 65 / scale, y: visible.maxY - 85 / scale,
+                      width: 130 / scale, height: 85 / scale)]
     }
 
     private func fitScale(in size: CGSize, bounds: CGRect) -> CGFloat {

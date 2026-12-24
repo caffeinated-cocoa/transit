@@ -26,73 +26,41 @@ struct Schematic {
         }
     }
 
-    // The streetcar has its own lane. BART occupies the south-east edge of
-    // Market, and the order of the Metro lanes follows the branch topology.
+    // The Market subway stays put when routes are toggled. The surface
+    // streetcar and BART run on either side, with Mission Street further east.
     private struct Corridors {
         let selected: Set<String>
-        private let pitch: CGFloat = 8.3
-        private let marketOrder = ["N", "F", "L", "M", "K", "J", "BART"]
-        private let tunnelOrder = ["L", "M", "K"]
 
-        private func offset(_ id: String, among order: [String]) -> CGFloat {
-            let active = order.filter(selected.contains)
-            guard let index = active.firstIndex(of: id) else { return 0 }
-            return (CGFloat(index) - CGFloat(active.count - 1) / 2) * pitch
+        private func marketShift(_ id: String) -> CGFloat {
+            switch id {
+            case "F": return -11 / sqrt(2)
+            case "BART": return 11 / sqrt(2)
+            default: return 0
+            }
         }
 
         func market(_ id: String, at x: CGFloat) -> CGPoint {
-            let shift = offset(id, among: marketOrder) / sqrt(2)
+            let shift = marketShift(id)
             return point(x + shift, 568 - x + shift)
         }
 
         func market(_ id: String, crossingX x: CGFloat) -> CGPoint {
-            point(x, marketSum(id) - x)
+            point(x, 568 + 2 * marketShift(id) - x)
         }
 
-        func market(_ id: String, crossingY y: CGFloat) -> CGPoint {
-            point(marketSum(id) - y, y)
-        }
-
-        private func marketSum(_ id: String) -> CGFloat {
-            568 + sqrt(2) * offset(id, among: marketOrder)
-        }
-
-        func tunnel(_ id: String, at x: CGFloat) -> CGPoint {
-            let shift = offset(id, among: tunnelOrder) / sqrt(2)
-            return point(x + shift, 587 - x + shift)
-        }
-
-        func twinPeaksBends(_ id: String) -> [CGPoint] {
-            // Join two diagonal corridors with a parallel 22.5° jog.
-            // Intersect the offset centerlines to keep the lanes evenly
-            // spaced through both bends, regardless of which lines are on.
-            let slope = 1 + sqrt(2.0) as CGFloat
-            let tunnelSum = tunnel(id, at: 0).y + tunnel(id, at: 0).x
-            let marketSum = marketSum(id)
-            let shift = (offset(id, among: marketOrder) + offset(id, among: tunnelOrder)) / 2
-            let intercept = 568 + (slope - 1) * 195 + hypot(slope, 1) * shift
-            return [marketSum, tunnelSum].map { sum in
-                let x = (intercept - sum) / (slope - 1)
-                return point(x, sum - x)
-            }
-        }
-
-        // Mission Street stays one lane outside whatever occupies Market, so
-        // adding its buses never moves the Metro or BART lanes.
         func missionStreet(at x: CGFloat) -> CGPoint {
-            let lanes = marketOrder.filter(selected.contains).count
-            let shift = CGFloat(max(lanes + 1, 2)) / 2 * pitch / sqrt(2)
+            let shift: CGFloat = (selected.contains("BART") ? 22 : 13) / sqrt(2)
             return point(x + shift, 568 - x + shift)
         }
 
         // Signed distance from BART's curated path for the buses above it:
         // the 49 runs on the west side and the 14 on the east, never crossing.
-        var missionGap: CGFloat { selected.contains("BART") ? pitch : pitch / 2 }
+        var missionGap: CGFloat { selected.contains("BART") ? 8.3 : 4.15 }
 
-        func subway(_ id: String, through lastX: CGFloat) -> [MapStop] {
+        func marketStops(_ id: String, through lastX: CGFloat) -> [MapStop] {
             let stations: [(String, CGFloat)] = [
                 ("Embarcadero", 345), ("Montgomery", 324), ("Powell", 303),
-                ("Civic Center", 282), ("Van Ness", 259), ("Church", 231), ("Castro", 207),
+                ("Civic Center", 282), ("Van Ness", 263), ("Church", id == "F" ? 239 : 248), ("Castro", 207),
             ]
             return stations.filter { $0.1 >= lastX }.map { name, x in
                 let subwayTerminal = name == "Embarcadero" && ["J", "K", "L", "M"].contains(id)
@@ -118,7 +86,8 @@ struct Schematic {
             let listedStops = reversed ? Array(stops.reversed()) : stops
             let path = Track(line: line, vertices: orderedVertices, stops: []).points
             let alignedStops = orientFromFeed ? listedStops.map {
-                MapStop(name: $0.name, point: nearestPoint(to: $0.point, on: path).point, kind: $0.kind)
+                let nearest = nearestPoint(to: $0.point, on: path)
+                return MapStop(name: $0.name, point: nearest.distance < 1e-8 ? $0.point : nearest.point, kind: $0.kind)
             } : orderedStops(listedStops, on: path)
             return Track(line: line, vertices: orderedVertices, stops: alignedStops)
         }
@@ -184,18 +153,14 @@ struct Schematic {
                     stop("Pier 27", 331, 149, .local),
                     stop("Broadway", 343, 180, .local),
                     stop("Ferry Building", c.market(id, crossingX: 354), .local),
-                ] + c.subway(id, through: 231) + [stop("Castro", c.market(id, at: 207), .terminal)]
+                ] + c.marketStops(id, through: 239) + [stop("Castro", c.market(id, at: 207), .terminal)]
             )
         case "J":
             return Drawing(
-                vertices: [c.market(id, at: 345), c.market(id, crossingX: 241)] + points([
+                vertices: [Metro.embarcadero, Metro.nWest.start] + Metro.j.curve + points([
                     (241, 490), (251, 500), (251, 517), (213, 555), (192, 555),
                 ]),
-                stops: c.subway(id, through: 231).map { station in
-                    station.name == "Church"
-                        ? stop("Church", 241, 347, .transfer)
-                        : station
-                } + [
+                stops: c.marketStops(id, through: 248) + [
                     stop("16th & Church", 241, 377, .transfer),
                     stop("Dolores Park", 241, 407),
                     stop("Church & 24th", 241, 433),
@@ -210,17 +175,17 @@ struct Schematic {
         case "N":
             return Drawing(
                 vertices: points([
-                    (350, 300), (375, 275), (375, 241),
-                ]) + [c.market(id, at: 351), c.market(id, crossingY: 309)] + points([
-                    (208, 309), (141, 376), (29, 376),
+                    (350, 300), (375, 275), (375, 233),
+                ]) + Array(Metro.nEast.curve.reversed()) + [Metro.embarcadero] + Metro.nWest.curve + points([
+                    (205, 312), (141, 376), (29, 376),
                 ]),
                 stops: [
                     stop("4th & King", 350, 300, .terminal),
                     stop("Oracle Park", 369, 281),
                     stop("Brannan", 375, 263, .local),
                     stop("Folsom", 370, 236, .local),
-                ] + c.subway(id, through: 242) + [
-                    stop("Duboce", 221, 309, .transfer),
+                ] + c.marketStops(id, through: 263) + [
+                    stop("Duboce", 221, 312, .transfer),
                     stop("Duboce Park", 200, 317, .local),
                     stop("Cole Valley", 177, 340),
                     stop("Inner Sunset", 148, 369),
@@ -335,19 +300,15 @@ struct Schematic {
     }
 
     private static func westPortal(_ id: String, corridors c: Corridors) -> Drawing {
-        let forestHill = c.tunnel(id, at: 160)
-        let portal = c.tunnel(id, at: 132)
-        let vertices = [c.market(id, at: 345)] + c.twinPeaksBends(id)
-        let stops = c.subway(id, through: 207) + [
-            stop("Forest Hill", forestHill, .transfer),
-            stop("West Portal", portal, .transfer),
+        let vertices = [Metro.embarcadero, Metro.nWest.start, Metro.j.start] + Metro.twinPeaksBends
+        let stops = c.marketStops(id, through: 207) + [
+            stop("Forest Hill", 160, 427, .transfer),
+            stop("West Portal", 132, 455, .transfer),
         ]
 
         if id == "L" {
-            let tunnel = c.tunnel(id, at: 115)
-            let taraval = point(tunnel.x + tunnel.y - 472, 472)
             return Drawing(
-                vertices: vertices + [taraval] + points([(48, 472), (33, 487), (33, 519)]),
+                vertices: vertices + Metro.l.curve + points([(48, 472), (33, 487), (33, 519)]),
                 stops: stops + [
                     stop("Taraval & 19th", 103, 472),
                     stop("Taraval & 30th", 80, 472, .local),
@@ -358,13 +319,11 @@ struct Schematic {
             )
         }
 
-        let sloat = c.tunnel(id, at: 112)
-        let sharedStops = stops + [stop("St. Francis Circle", sloat, .transfer)]
+        let sharedVertices = vertices + [Metro.l.start]
+        let sharedStops = stops + [stop("St. Francis Circle", 112, 475, .transfer)]
         if id == "K" {
-            let branch = c.tunnel(id, at: 100)
-            let ocean = point(branch.x + 515 - branch.y, 515)
             return Drawing(
-                vertices: vertices + [branch, ocean] + points([(165, 515), (173, 523), (173, 555)]),
+                vertices: sharedVertices + Metro.k.curve + points([(128, 515), (165, 515), (173, 523), (173, 555)]),
                 stops: sharedStops + [
                     stop("Ocean & Junipero Serra", 118, 515),
                     stop("Ocean & Miramar", 141, 515, .local),
@@ -373,9 +332,8 @@ struct Schematic {
                 ]
             )
         }
-        let stonestown = point(88, c.tunnel(id, at: 88).y + c.tunnel(id, at: 88).x - 88)
         return Drawing(
-            vertices: vertices + [stonestown] + points([(88, 582), (106, 600), (120, 600), (165, 555)]),
+            vertices: sharedVertices + [Metro.k.start] + points([(88, 499), (88, 582), (106, 600), (120, 600), (165, 555)]),
             stops: sharedStops + [
                 stop("Stonestown", 88, 534),
                 stop("SF State", 88, 566),
@@ -398,7 +356,7 @@ struct Schematic {
                 stop("Glen Park", 221, 514, .transfer),
                 stop("24th & Mission", 275, 451),
                 stop("16th & Mission", 275, 392, .transfer),
-            ] + c.subway("BART", through: 282).reversed()
+            ] + c.marketStops("BART", through: 282).reversed()
         )
     }
 
@@ -430,5 +388,99 @@ struct Schematic {
             return stop(pattern.stops[index].name, location, terminal ? .terminal : .local)
         }
         return Drawing(vertices: vertices, stops: anchors).track(for: line, orientFromFeed: false)
+    }
+}
+
+private enum Metro {
+    static let embarcadero = point(345, 223)
+    static let nEast = Junction(from: embarcadero, via: point(355, 213), toward: point(375, 233))
+    static let nWest = Junction(from: embarcadero, via: point(256, 312), toward: point(205, 312))
+    static let j = Junction(from: embarcadero, via: point(241, 327), toward: point(241, 490))
+    static let twinPeaksBends = points([(195, 373), (195 - 19 / sqrt(2), 392 + 19 / sqrt(2))])
+    static let l = Junction(from: point(132, 455), via: point(115, 472), toward: point(48, 472))
+    static let k = Junction(from: point(112, 475), via: point(100, 487), toward: point(128, 515))
+
+    struct Junction {
+        let curve: [CGPoint]
+        var start: CGPoint { curve[0] }
+
+        // Start the turn exactly on the trunk, with the trunk's tangent.
+        // Sampling in small steps keeps Track's corner rounding from cutting
+        // the shared endpoint away differently on the branch and trunk.
+        init(from a: CGPoint, via b: CGPoint, toward c: CGPoint) {
+            let incoming = point((a.x - b.x) / distance(a, b), (a.y - b.y) / distance(a, b))
+            let outgoing = point((c.x - b.x) / distance(b, c), (c.y - b.y) / distance(b, c))
+            let turn = acos(max(-1, min(1, -incoming.x * outgoing.x - incoming.y * outgoing.y)))
+            let cut = min(8, 7 * tan(turn / 2))
+            curve = (0...16).map { step in
+                let t = CGFloat(step) / 16
+                let u = 1 - t
+                return point(
+                    b.x + cut * (incoming.x * u * u + outgoing.x * t * t),
+                    b.y + cut * (incoming.y * u * u + outgoing.y * t * t)
+                )
+            }
+        }
+    }
+}
+
+struct SharedCorridor {
+    let points: [CGPoint]
+    let routeIDs: [String]
+
+    /// Only sections with multiple selected routes need shared ink. Draw the
+    /// returned branches in their route colors; other tracks use their full path.
+    static func layout(on tracks: [Track]) -> (corridors: [SharedCorridor], branches: [String: [[CGPoint]]]) {
+        let sections: [(start: CGPoint, end: CGPoint, routes: [String])] = [
+            (Metro.embarcadero, Metro.nWest.start, ["J", "K", "L", "M", "N"]),
+            (Metro.nWest.start, Metro.j.start, ["J", "K", "L", "M"]),
+            (Metro.j.start, Metro.l.start, ["K", "L", "M"]),
+            (Metro.l.start, Metro.k.start, ["K", "M"]),
+        ]
+        let byID = Dictionary(tracks.map { ($0.line.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var corridors: [SharedCorridor] = []
+        var covered: [String: ClosedRange<Int>] = [:]
+
+        for section in sections {
+            let members = section.routes.compactMap { id -> (track: Track, start: Int, end: Int)? in
+                guard let track = byID[id],
+                      let start = track.points.firstIndex(of: section.start),
+                      let end = track.points.firstIndex(of: section.end)
+                else { return nil }
+                return (track, start, end)
+            }
+            guard members.count > 1, let first = members.first else { continue }
+            let sampled = first.start < first.end
+                ? Array(first.track.points[first.start...first.end])
+                : Array(first.track.points[first.end...first.start].reversed())
+            let routeIDs = members.map { $0.track.line.id }
+            if let previous = corridors.last, previous.routeIDs == routeIDs, previous.points.last == sampled.first {
+                corridors[corridors.count - 1] = SharedCorridor(
+                    points: previous.points + sampled.dropFirst(), routeIDs: routeIDs
+                )
+            } else {
+                corridors.append(SharedCorridor(points: sampled, routeIDs: routeIDs))
+            }
+
+            // Shared sections always form a contiguous span for any member:
+            // the participating routes only peel off as we head southwest.
+            for member in members {
+                let id = member.track.line.id
+                let lower = min(member.start, member.end)
+                let upper = max(member.start, member.end)
+                let existing = covered[id] ?? lower...upper
+                covered[id] = min(lower, existing.lowerBound)...max(upper, existing.upperBound)
+            }
+        }
+
+        var branches: [String: [[CGPoint]]] = [:]
+        for (id, range) in covered {
+            guard let path = byID[id]?.points else { continue }
+            var pieces: [[CGPoint]] = []
+            if range.lowerBound > 0 { pieces.append(Array(path[...range.lowerBound])) }
+            if range.upperBound < path.count - 1 { pieces.append(Array(path[range.upperBound...])) }
+            branches[id] = pieces
+        }
+        return (corridors, branches)
     }
 }

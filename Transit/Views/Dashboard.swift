@@ -66,7 +66,7 @@ struct Dashboard: View {
                 .glassEffect(.regular, in: Circle())
                 .sheet(isPresented: $showingNearby) {
                     Nearby(locator: locator, lines: model.selectedLines, observations: live.observations,
-                           runs: live.recentRuns(at: .now), demo: live.demo,
+                           runs: { live.recentRuns(at: $0) }, demo: live.demo,
                            places: model.places)
                 }
             }

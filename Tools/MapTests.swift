@@ -1,5 +1,5 @@
 // Offline schematic smoke test (macOS, from the repository root):
-// mkdir -p .build/MapChecks && swiftc -swift-version 5 -module-cache-path .build/MapChecks/ModuleCache Transit/Model/Network.swift Transit/Map/{Schematic,Geometry}.swift Tools/MapTests.swift -o .build/MapChecks/map-tests && .build/MapChecks/map-tests
+// Run with the other offline suites using bash Tools/check.sh.
 import Foundation
 
 @main
@@ -10,6 +10,7 @@ struct MapTests {
     private static var warnings = Set<String>()
     // Hand-drawn routes; BART is also curated. Other routes follow their GTFS shapes.
     private static let curated: Set<String> = ["14", "14R", "22", "24", "49", "F", "J", "K", "L", "M", "N", "T", "CT"]
+    private static let metro = ["J", "K", "L", "M", "N"]
 
     private static func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
         checks += 1
@@ -42,11 +43,13 @@ struct MapTests {
         let tracks = Schematic(lines: lines.filter { favorites.contains($0.id) }).tracks
         for (index, first) in tracks.enumerated() {
             for second in tracks.dropFirst(index + 1) {
+                if metro.contains(first.line.id) && metro.contains(second.line.id) { continue }
                 let length = overlap(first.points, second.points)
                 expect(length < 12, "[favorites] \(first.line.id)/\(second.line.id): lanes coincide for \(fmt(length)) pt")
             }
         }
 
+        checkSharedCorridors(lines)
         print("\(checks) checks, \(failures.count) failures")
         // The same defect usually recurs in many selections; list it once.
         var seen = Set<String>()
@@ -58,6 +61,86 @@ struct MapTests {
         for warning in warnings.sorted() { print("WARN \(warning)") }
         if !failures.isEmpty { exit(1) }
         print("Map tests passed")
+    }
+
+    private static func checkSharedCorridors(_ lines: [Line]) {
+        let church = ["J", "K", "L", "M"]
+        let twinPeaks = ["K", "L", "M"]
+        let sloat = ["K", "M"]
+        let groups = [metro, church, twinPeaks, sloat]
+        let stopsByGroup = [
+            ["Embarcadero", "Montgomery", "Powell", "Civic Center", "Van Ness"],
+            ["Church"],
+            ["Castro", "Forest Hill", "West Portal"],
+            ["St. Francis Circle"],
+        ]
+        let reference = Schematic(lines: lines.filter { metro.contains($0.id) }).tracks
+        let bundled = SharedCorridor.layout(on: reference)
+        expect(bundled.branches["N"]?.count == 2, "[Metro] N must branch at both ends")
+
+        for mask in 1..<(1 << metro.count) {
+            let active = metro.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+            let other = ["F", "B-Y", "22", "24"]
+            let tracks = Schematic(lines: lines.filter { active.contains($0.id) || other.contains($0.id) }).tracks
+            let layout = SharedCorridor.layout(on: tracks)
+            let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.line.id, $0) })
+            let tag = "[Metro \(active.joined())]"
+
+            var expected: [[String]] = []
+            for (group, stationNames) in zip(groups, stopsByGroup) {
+                let visible = group.filter(active.contains)
+                if visible.count > 1 && visible != expected.last { expected.append(visible) }
+                for name in stationNames where !visible.isEmpty {
+                    let locations = visible.compactMap { id in byID[id]?.stops.first { $0.name == name }?.point }
+                    expect(locations.count == visible.count, "\(tag) missing \(name) on a member route")
+                    expect(locations.allSatisfy { $0 == locations.first }, "\(tag) discordant \(name) station")
+                }
+            }
+            expect(layout.corridors.map(\.routeIDs) == expected, "\(tag) incorrect corridor membership")
+            expect(layout.branches.keys.allSatisfy(active.contains), "\(tag) separate service treated as Metro")
+
+            for id in active {
+                guard let track = byID[id] else {
+                    expect(false, "\(tag) missing track \(id)")
+                    continue
+                }
+                expect(track.points == reference.first { $0.line.id == id }?.points, "\(tag) selection moved \(id)")
+                expect(track.stops.first?.point == track.points.first, "\(tag) \(id) first endpoint")
+                expect(track.stops.last?.point == track.points.last, "\(tag) \(id) last endpoint")
+                var reached: CGFloat = -1
+                for stop in track.stops {
+                    let next = positions(of: stop.point, on: track.points).first { $0 > reached + 0.01 }
+                    expect(next != nil, "\(tag) \(id) strict stop order: \(stop.name)")
+                    reached = next ?? reached
+                }
+
+                let shared = layout.corridors.filter { $0.routeIDs.contains(id) }
+                let branches = layout.branches[id] ?? [track.points]
+                let joinPoints = shared.compactMap(\.points.first) + shared.compactMap(\.points.last)
+                for branch in branches where !shared.isEmpty {
+                    expect(branch.first.map(joinPoints.contains) == true || branch.last.map(joinPoints.contains) == true,
+                           "\(tag) \(id) branch does not meet shared track exactly")
+                }
+                for section in shared {
+                    guard section.points.count > 1, let start = section.points.first, let end = section.points.last else {
+                        expect(false, "\(tag) \(id) empty shared section")
+                        continue
+                    }
+                    expect(track.points.contains(start) && track.points.contains(end), "\(tag) \(id) missing junction")
+                    let midpoints = zip(section.points, section.points.dropFirst()).map {
+                        point(($0.x + $1.x) / 2, ($0.y + $1.y) / 2)
+                    }
+                    expect((section.points + midpoints).allSatisfy { nearestPoint(to: $0, on: track.points).distance < 1e-8 },
+                           "\(tag) \(id) deviates from shared track")
+                }
+                let drawnLength = (shared.map(\.points) + branches).map(pathLength).reduce(0, +)
+                expect(abs(drawnLength - pathLength(track.points)) < 1e-8, "\(tag) \(id) drawing drops or duplicates track")
+            }
+        }
+    }
+
+    private static func pathLength(_ path: [CGPoint]) -> CGFloat {
+        zip(path, path.dropFirst()).reduce(0) { $0 + distance($1.0, $1.1) }
     }
 
     // Out and back on parallel legs 2 pt apart, with stops nearer the wrong leg.
@@ -89,17 +172,16 @@ struct MapTests {
         for track in tracks { checkGeometry(track, label: label) }
         if let route = tracks.first(where: { $0.line.id == "22" }) { checkBend(route, label: label) }
 
-        let active = Set(drawn.map { $0.hasPrefix("B-") ? "BART" : $0 })
         let byID = Dictionary(uniqueKeysWithValues: tracks.map {
             ($0.line.id.hasPrefix("B-") ? "BART" : $0.line.id, $0)
         })
         // Signed offset normal to each diagonal corridor, sampled mid-corridor.
-        checkLanes(["N", "F", "L", "M", "K", "J", "BART"].filter(active.contains), byID,
-                   at: point(300, 268), name: "Market", label: label)
-        checkLanes(["L", "M", "K"].filter(active.contains), byID,
-                   at: point(158.5, 428.5), name: "Twin Peaks tunnel", label: label)
-        checkLanes(["M", "K"].filter(active.contains), byID,
-                   at: point(121.5, 469), name: "Sloat approach", label: label)
+        var marketOffsets = Dictionary(uniqueKeysWithValues: metro.map { ($0, CGFloat.zero) })
+        marketOffsets["F"] = -11
+        marketOffsets["BART"] = 11
+        checkOffsets(marketOffsets, byID, at: point(300, 268), name: "Market", label: label)
+        checkOffsets(["K": 0, "L": 0, "M": 0], byID, at: point(158.5, 428.5), name: "Twin Peaks tunnel", label: label)
+        checkOffsets(["K": 0, "M": 0], byID, at: point(121.5, 465.5), name: "Sloat approach", label: label)
     }
 
     private static func checkGeometry(_ track: Track, label: String) {
@@ -165,11 +247,11 @@ struct MapTests {
                "[\(label)] 22: major bend lost (distances \(fmt(north)), \(fmt(corner)), \(fmt(east)))")
     }
 
-    private static func checkLanes(_ ids: [String], _ tracks: [String: Track], at center: CGPoint,
-                                   name: String, label: String) {
+    private static func checkOffsets(_ offsets: [String: CGFloat], _ tracks: [String: Track], at center: CGPoint,
+                                     name: String, label: String) {
         // Intersect each path with the line through center along (1, 1).
-        let offsets: [(String, CGFloat)] = ids.compactMap { id in
-            guard let path = tracks[id]?.points else { return nil }
+        for (id, expected) in offsets {
+            guard let path = tracks[id]?.points else { continue }
             var hits: [CGFloat] = []
             for (a, b) in zip(path, path.dropFirst()) {
                 let p = (a.x - a.y) - (center.x - center.y), q = (b.x - b.y) - (center.x - center.y)
@@ -180,12 +262,10 @@ struct MapTests {
                 if abs(offset) < 35 { hits.append(offset) }
             }
             expect(!hits.isEmpty, "[\(label)] \(id): does not traverse \(name)")
-            return hits.min { abs($0) < abs($1) }.map { (id, $0) }
-        }
-        for (first, second) in zip(offsets, offsets.dropFirst()) {
-            let gap = second.1 - first.1
-            expect(abs(gap - 8.3) < 0.2,
-                   "[\(label)] \(name) lanes \(first.0)->\(second.0) gap \(fmt(gap)) pt, expected 8.3")
+            if let nearest = hits.min(by: { abs($0) < abs($1) }) {
+                expect(abs(nearest - expected) < 0.01,
+                       "[\(label)] \(id): \(name) offset \(fmt(nearest)) pt, expected \(fmt(expected))")
+            }
         }
     }
 

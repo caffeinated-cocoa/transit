@@ -173,6 +173,7 @@ struct Motion {
     private var fixes: [String: Fix] = [:]
     private var orderedIDs: [String] = []
     private var trains: [Train] = []
+    var retainedTrainCountForTesting: Int { trains.count }
 
     init(tracks: [Track]) {
         let routes = tracks.compactMap(Route.init)
@@ -248,18 +249,22 @@ struct Motion {
     mutating func update(_ runs: [TrainRun], line: String, at date: Date) {
         let mode = line == "BART" ? "bart" : "train"
         guard let route = routes.firstIndex(where: { $0.line.mode == mode }) else { return }
-        let old = Dictionary(trains.map { ($0.run.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let old = Dictionary(trains.map { ("\($0.run.line):\($0.run.id)", $0) },
+                             uniquingKeysWith: { first, _ in first })
         let current = Set(runs.map(\.id))
-        // BART drops a train after its last listed station, one short of the
-        // end. Let it finish the trip.
-        trains.removeAll { train in
+        let existing = trains
+        trains = existing.filter { train in
             guard train.run.line == line else { return false }
-            return current.contains(train.run.id) || !train.run.calls.allSatisfy { $0.departure <= date }
+            if current.contains(train.run.id) { return false }
+            // Feeds can drop a train just after its last listed station. Keep
+            // only a still-visible completed run long enough to finish the map.
+            let completed = train.run.calls.allSatisfy { $0.departure <= date }
+            return completed && position(of: train, at: date) != nil
         }
         for run in runs {
             guard let direction = routes[route].directions.firstIndex(where: { $0.pattern == run.directionIndex }) else { continue }
             var train = Train(run: run, route: route, direction: direction, received: date)
-            if let before = old[run.id], before.run.line == line, before.direction == direction,
+            if let before = old["\(line):\(run.id)"], before.direction == direction,
                let shown = position(of: before, at: date), let estimate = position(of: train, at: date),
                abs(shown - estimate) < 1_500 {
                 train.offset = shown - estimate
@@ -311,17 +316,32 @@ struct Motion {
 
     /// Where each route passes a rider, as distances along its artwork.
     struct Focus {
-        fileprivate let passes: [(forward: Double?, backward: Double?)]
+        fileprivate struct Pass {
+            let artwork: Double
+            let meters: Double
+            let sharedMetroStop: String?
+        }
+        fileprivate let passes: [(forward: Pass?, backward: Pass?)]
     }
 
     /// Routes more than 2 km from the rider have no next vehicle.
     func focus(lat: Double, lon: Double) -> Focus {
         Focus(passes: routes.map { route in
             let point = route.region.point(lat: lat, lon: lon)
-            func pass(forward: Bool) -> Double? {
+            func pass(forward: Bool) -> Focus.Pass? {
                 guard let direction = route.directions.first(where: { $0.alignment.forward == forward }) else { return nil }
-                return direction.path.project(point, within: direction.alignment.range, tolerance: 2_000)
-                    .map { direction.alignment.artwork(at: $0.distance) }
+                guard let projection = direction.path.project(point, within: direction.alignment.range, tolerance: 2_000)
+                else { return nil }
+                let nearestStop = direction.stops.min {
+                    hypot(point.x - route.region.point(lat: $0.stop.lat, lon: $0.stop.lon).x,
+                          point.y - route.region.point(lat: $0.stop.lat, lon: $0.stop.lon).y)
+                    < hypot(point.x - route.region.point(lat: $1.stop.lat, lon: $1.stop.lon).x,
+                            point.y - route.region.point(lat: $1.stop.lat, lon: $1.stop.lon).y)
+                }
+                let sharedStop = route.line.mode == "metro" &&
+                    ["J", "K", "L", "M", "N"].contains(route.line.id) ? nearestStop?.stop.id : nil
+                return Focus.Pass(artwork: direction.alignment.artwork(at: projection.distance),
+                                  meters: nearestStop?.meters ?? projection.distance, sharedMetroStop: sharedStop)
             }
             return (pass(forward: true), pass(forward: false))
         })
@@ -331,12 +351,17 @@ struct Motion {
         let placed = placements(at: date, demo: demo)
         guard let focus else { return placed.map(\.marker) }
         // Per route and direction, the closest vehicle that has yet to pass.
-        var next: [Int: (index: Int, gap: Double)] = [:]
+        var next: [String: (index: Int, gap: Double)] = [:]
         for (index, vehicle) in placed.enumerated() {
             let pass = focus.passes[vehicle.route]
             guard let target = vehicle.forward ? pass.forward : pass.backward else { continue }
-            let gap = vehicle.forward ? target - vehicle.distance : vehicle.distance - target
-            let key = vehicle.route * 2 + (vehicle.forward ? 1 : 0)
+            let metroKey = target.sharedMetroStop.flatMap { stop in
+                vehicle.geoMeters.map { _ in "metro:\(stop):\(vehicle.forward)" }
+            }
+            let gap = metroKey != nil && vehicle.geoMeters != nil
+                ? target.meters - vehicle.geoMeters!
+                : (vehicle.forward ? target.artwork - vehicle.distance : vehicle.distance - target.artwork)
+            let key = metroKey ?? "route:\(vehicle.route):\(vehicle.forward)"
             if gap >= -1, gap < next[key]?.gap ?? .infinity { next[key] = (index, gap) }
         }
         let chosen = Set(next.values.map(\.index))
@@ -353,12 +378,14 @@ struct Motion {
         let forward: Bool
         /// Along the route's artwork.
         let distance: Double
+        let geoMeters: Double?
     }
 
     private func placements(at date: Date, demo: Bool) -> [Placed] {
-        func place(_ id: String, route: Int, distance: Double, forward: Bool, destination: String) -> Placed {
+        func place(_ id: String, route: Int, distance: Double, forward: Bool, destination: String,
+                   geoMeters: Double? = nil) -> Placed {
             Placed(marker: Self.marker(id, on: routes[route], at: distance, forward: forward, destination: destination),
-                   route: route, forward: forward, distance: distance)
+                   route: route, forward: forward, distance: distance, geoMeters: geoMeters)
         }
         if demo {
             return demoVehicles.map { vehicle in
@@ -370,16 +397,20 @@ struct Motion {
                 let forward = phase < 1
                 let fraction = forward ? phase : 2 - phase
                 let destination = forward ? route.line.patterns.first?.destination ?? "" : route.reverseDestination
-                return place(vehicle.id, route: vehicle.route, distance: fraction * route.artwork.length,
-                             forward: forward, destination: destination)
+                let distance = fraction * route.artwork.length
+                let alignment = route.directions.first { $0.alignment.forward == forward }?.alignment
+                return place(vehicle.id, route: vehicle.route, distance: distance,
+                             forward: forward, destination: destination,
+                             geoMeters: alignment?.meters(atArtwork: distance))
             }
         }
         let running = trains.compactMap { train -> Placed? in
             guard let meters = position(of: train, at: date) else { return nil }
             let direction = routes[train.route].directions[train.direction]
             return place("\(train.run.line):\(train.run.id)", route: train.route,
-                         distance: direction.alignment.artwork(at: meters), forward: direction.alignment.forward,
-                         destination: train.run.destination.isEmpty ? direction.destination : train.run.destination)
+                          distance: direction.alignment.artwork(at: meters), forward: direction.alignment.forward,
+                          destination: train.run.destination.isEmpty ? direction.destination : train.run.destination,
+                          geoMeters: meters)
         }
         return running + orderedIDs.compactMap { id in
             guard let fix = fixes[id],
@@ -387,7 +418,8 @@ struct Motion {
             else { return nil }
             let alignment = routes[fix.route].directions[fix.direction].alignment
             return place(id, route: fix.route, distance: alignment.artwork(at: fix.position(at: date)),
-                         forward: alignment.forward, destination: fix.destination)
+                         forward: alignment.forward, destination: fix.destination,
+                         geoMeters: fix.position(at: date))
         }
     }
 

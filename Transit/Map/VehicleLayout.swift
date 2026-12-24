@@ -27,7 +27,7 @@ enum VehicleLayout {
     static func size(_ marker: Marker, scale: CGFloat) -> CGSize {
         let detail = detail(scale: scale), bus = marker.line.mode == "bus"
         if marker.role == .next {
-            return CGSize(width: (bus ? 19 : 23) + 5 * detail, height: 10.5 + 1.5 * detail)
+            return CGSize(width: (bus ? 22 : 28) + 5 * detail, height: 11.5 + 1.5 * detail)
         }
         if isDot(marker, scale: scale) { return CGSize(width: 6, height: 6) }
         return bus

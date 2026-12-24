@@ -11,6 +11,10 @@ struct BartFeed: Sendable {
 
     private static let endpoint = URL(string: "https://api.bart.gov/gtfsrt/tripupdate.aspx")!
     private static let session = URLSession(configuration: .ephemeral)
+    /// A live header may be this many seconds older than the device clock.
+    private static let maxHeaderAge: TimeInterval = 120
+    /// A live header may be this many seconds ahead of the device clock.
+    private static let maxHeaderLead: TimeInterval = 30
     /// The Daly City to Embarcadero segment, the only part the map draws.
     private static let sfStations: Set<String> = ["M90", "M80", "M70", "M60", "M50", "M40", "M30", "M20", "M16"]
     /// The feed leaves out each train's final stop, so its last listed station
@@ -35,17 +39,18 @@ struct BartFeed: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
         guard http.statusCode == 200 else { throw Failure.httpStatus(http.statusCode) }
-        return try Self.decode(data)
+        return try Self.decode(data, now: Date.now)
     }
 
-    static func decode(_ data: Data) throws -> [TrainRun] {
+    /// Pass `now` for a live response, which must then carry a recent header. Offline snapshots
+    /// and fixtures omit it, so their timestamps are not checked.
+    static func decode(_ data: Data, now: Date? = nil) throws -> [TrainRun] {
         var feed = Wire(Array(data))
-        var hasHeader = false
+        var rawHeader: [UInt8]?
         var runs: [TrainRun] = []
         while let tag = try feed.tag() {
             if tag.field == 1 && tag.wire == 2 {
-                _ = try feed.chunk()
-                hasHeader = true
+                rawHeader = try feed.chunk()
             } else if tag.field == 2 && tag.wire == 2 {
                 if let run = try parseEntity(try feed.chunk()) { runs.append(run) }
             } else {
@@ -53,8 +58,30 @@ struct BartFeed: Sendable {
             }
         }
         // An HTML error page has no protobuf header, and its '<' byte reads as a group start.
-        guard hasHeader else { throw Failure.invalidPayload }
+        guard let header = rawHeader else { throw Failure.invalidPayload }
+        if let now { try validateHeader(header, now: now) }
         return runs
+    }
+
+    /// Requires a GTFS-Realtime version and a nonzero timestamp. Any malformed header, missing
+    /// field, or timestamp outside the allowed window throws `invalidPayload`.
+    private static func validateHeader(_ bytes: [UInt8], now: Date) throws {
+        var reader = Wire(bytes)
+        var version = ""
+        var stamp: UInt64?
+        while let tag = try reader.tag() {
+            if tag.field == 1 && tag.wire == 2 {
+                version = text(try reader.chunk())
+            } else if tag.field == 3 && tag.wire == 0 {
+                stamp = try reader.varint()
+            } else {
+                try reader.skip(tag.wire)
+            }
+        }
+        guard !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let timestamp = stamp, timestamp > 0 else { throw Failure.invalidPayload }
+        let age = now.timeIntervalSince1970 - Double(timestamp)
+        guard age <= maxHeaderAge, age >= -maxHeaderLead else { throw Failure.invalidPayload }
     }
 
     private static func parseEntity(_ bytes: [UInt8]) throws -> TrainRun? {
@@ -188,6 +215,7 @@ struct BartFeed: Sendable {
                 guard offset < bytes.count else { throw Failure.invalidPayload }
                 let byte = bytes[offset]
                 offset += 1
+                guard shift != 63 || byte <= 1 else { throw Failure.invalidPayload }
                 value |= UInt64(byte & 0x7F) << UInt64(shift)
                 if byte & 0x80 == 0 { return value }
             }

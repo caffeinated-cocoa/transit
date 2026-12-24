@@ -9,6 +9,7 @@ struct BartTests {
         try nonSFTripsAndDestinations()
         try unknownFieldsAreSkipped()
         try malformedInputThrows()
+        try freshness()
         if let path = CommandLine.arguments.dropFirst().first {
             try summarize(path)
         }
@@ -109,8 +110,52 @@ struct BartTests {
         expectInvalid(Data(bytesField(2, entity("e12", trip: "t12", stops: []))), "A payload without a header")
         expectInvalid(Data(header() + [UInt8](repeating: 0x80, count: 10) + [0x01]), "An overlong varint")
         expectInvalid(Data(header() + key(2, 2) + varint(UInt64.max)), "A length past the end")
+        expectInvalid(Data(header() + key(12, 0) + [UInt8](repeating: 0x80, count: 9) + [0x02]),
+                      "A ten-byte varint exceeding UInt64")
         expectInvalid(Data(header() + key(2, 3)), "A group wire type")
         expectInvalid(Data(header() + [0x02]), "A zero field number")
+    }
+
+    /// Live headers are checked against a fixed clock, so these tests never depend on the real date.
+    static func freshness() throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let body = [entity("f1", trip: "tf", stops: [stop("M50-2", departure: 100)])]
+
+        func live(_ stamp: UInt64?, version: String? = "2.0") -> Data {
+            withHeader(headerBytes(version: version, timestamp: stamp), body)
+        }
+
+        // Within the window: 5 seconds old, exactly 120 seconds old, exactly 30 seconds ahead.
+        try expectValid(live(999_995), "A current header", now: now)
+        try expectValid(live(999_880), "A header exactly 120 seconds old", now: now)
+        try expectValid(live(1_000_030), "A header exactly 30 seconds ahead", now: now)
+
+        // Outside the window: one second past either limit, and a header from long ago.
+        expectInvalid(live(999_879), "A header 121 seconds old", now: now)
+        expectInvalid(live(1_000_031), "A header 31 seconds ahead", now: now)
+        expectInvalid(live(100), "A header from long ago", now: now)
+
+        // Missing or zero timestamps are unusable.
+        expectInvalid(live(nil), "A header without a timestamp", now: now)
+        expectInvalid(live(0), "A header with a zero timestamp", now: now)
+
+        // Missing or blank version is unusable.
+        expectInvalid(live(999_995, version: nil), "A header without a version", now: now)
+        expectInvalid(live(999_995, version: " \n "), "A header with a blank version", now: now)
+
+        // Malformed header contents throw, even when the timestamp would be current.
+        expectInvalid(withHeader(bytesField(1, [0x80]), body), "A header with a truncated varint", now: now)
+        expectInvalid(withHeader(bytesField(1, key(3, 3)), body), "A header with a group wire type", now: now)
+        expectInvalid(withHeader(bytesField(1, stringField(1, "2.0") + key(3, 0)
+                                                 + [UInt8](repeating: 0x80, count: 10) + [0x01]), body),
+                      "A header timestamp overflowing UInt64", now: now)
+
+        // A payload with no header at all is rejected when validating.
+        expectInvalid(withHeader([], body), "A payload without a header", now: now)
+
+        // Offline snapshots skip the check, so historical fixtures still decode.
+        try expectValid(live(100), "An old offline snapshot")
+        try expectValid(live(nil), "An offline snapshot without a timestamp")
     }
 
     static func summarize(_ path: String) throws {
@@ -128,9 +173,14 @@ struct BartTests {
 
     // MARK: - Tiny protobuf encoder
 
-    static func expectInvalid(_ data: Data, _ label: String) {
+    static func expectValid(_ data: Data, _ label: String, now: Date? = nil) throws {
+        let runs = try BartFeed.decode(data, now: now)
+        precondition(runs.count == 1, "\(label) should keep its trip")
+    }
+
+    static func expectInvalid(_ data: Data, _ label: String, now: Date? = nil) {
         do {
-            _ = try BartFeed.decode(data)
+            _ = try BartFeed.decode(data, now: now)
             preconditionFailure("\(label) decoded without error")
         } catch BartFeed.Failure.invalidPayload {
         } catch {
@@ -140,6 +190,22 @@ struct BartTests {
 
     static func header() -> [UInt8] {
         bytesField(1, stringField(1, "2.0") + varintField(3, 1_798_142_038))
+    }
+
+    /// A header with optional version and timestamp fields, and an incrementality field the decoder should skip.
+    static func headerBytes(version: String?, timestamp: UInt64?) -> [UInt8] {
+        var fields: [UInt8] = []
+        if let version { fields += stringField(1, version) }
+        fields += varintField(2, 0)
+        if let timestamp { fields += key(3, 0) + varint(timestamp) }
+        return bytesField(1, fields)
+    }
+
+    /// Joins a complete header field, as produced by `headerBytes`, with entity fields.
+    static func withHeader(_ header: [UInt8], _ entities: [[UInt8]]) -> Data {
+        var bytes = header
+        for entity in entities { bytes += bytesField(2, entity) }
+        return Data(bytes)
     }
 
     static func feed(_ entities: [[UInt8]]) -> Data {

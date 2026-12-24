@@ -7,8 +7,17 @@ struct NetworkEditor: View {
         let lines: [Line]
         var id: String { lines.map(\.id).sorted().joined(separator: "+") }
         var badge: String {
+            if lines[0].mode == "bart" { return "BART" }
             guard lines.count > 1 else { return lines[0].badge }
             return lines[0].id + "·R"
+        }
+        var title: String {
+            lines[0].mode == "bart" ? "Daly City ↔ Embarcadero"
+                : lines[0].name + (lines.count == 2 ? " + Rapid" : "")
+        }
+        func isSelected(in selection: Set<String>) -> Bool {
+            if lines[0].mode == "bart" { return lines.contains { selection.contains($0.id) } }
+            return lines.allSatisfy { selection.contains($0.id) }
         }
     }
 
@@ -64,7 +73,9 @@ struct NetworkEditor: View {
                 choices.append(RouteChoice(lines: [line]))
             }
         }
-        choices += lines.filter { $0.mode != "bus" }.map { RouteChoice(lines: [$0]) }
+        choices += lines.filter { $0.mode != "bus" && $0.mode != "bart" }.map { RouteChoice(lines: [$0]) }
+        let bart = lines.filter { $0.mode == "bart" }
+        if !bart.isEmpty { choices.append(RouteChoice(lines: bart)) }
         return choices.sorted { $0.badge.localizedStandardCompare($1.badge) == .orderedAscending }
     }
 
@@ -75,7 +86,7 @@ struct NetworkEditor: View {
         let filteredLines = choices.filter { choice in
             needle.isEmpty
                 || choice.lines.contains { line in
-                    [line.name, line.id, line.mode].contains { $0.localizedCaseInsensitiveContains(needle) }
+                    [line.name, line.id, line.mode, choice.title].contains { $0.localizedCaseInsensitiveContains(needle) }
                 }
         }
         return NavigationStack {
@@ -119,7 +130,7 @@ struct NetworkEditor: View {
                         Section(title) {
                             ForEach(rows) { route in
                                 Button {
-                                    if route.lines.allSatisfy({ selected.contains($0.id) }) {
+                                    if route.isSelected(in: selected) {
                                         route.lines.forEach { selected.remove($0.id) }
                                     } else {
                                         route.lines.forEach { selected.insert($0.id) }
@@ -133,12 +144,12 @@ struct NetworkEditor: View {
                                             .foregroundStyle(.white)
                                             .frame(minWidth: 34, minHeight: 34)
                                             .padding(.horizontal, route.badge.count > 2 ? 6 : 0)
-                                            .background(route.lines[0].color, in: Capsule())
-                                        Text(route.lines[0].name + (route.lines.count == 2 ? " + Rapid" : ""))
+                                            .background(route.lines[0].serviceColor, in: Capsule())
+                                        Text(route.title)
                                             .font(.body)
                                             .foregroundStyle(.primary)
                                         Spacer(minLength: 8)
-                                        if route.lines.allSatisfy({ selected.contains($0.id) }) {
+                                        if route.isSelected(in: selected) {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .font(.title3)
                                                 .foregroundStyle(.tint)
@@ -152,7 +163,7 @@ struct NetworkEditor: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(
-                                    route.lines.allSatisfy { selected.contains($0.id) } ? .isSelected : [])
+                                    route.isSelected(in: selected) ? .isSelected : [])
                             }
                         }
                     }

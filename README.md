@@ -4,6 +4,8 @@ A personal transit map for iPhone. Open `Transit.xcodeproj` in Xcode 27 and run 
 
 On first launch, pick lines or tap **Use example lines** for the 22, 24, F, J, K, L, M and N. Save to open the map. Pinch or double-tap to zoom, drag to explore and tap a vehicle for its direction. **Lines** lets you edit the map and save places. The location button is optional.
 
+With location enabled, or a saved home, the map opens closer to you. The map-view button switches between the whole network and your area. Approaching vehicles stand out with contrasting bodies and route labels; other vehicles are quiet dots. Metro services share a compact neutral subway trunk, with colored branches. F and BART remain separate.
+
 ## Vehicle data
 
 Without a key the app runs in **Demo**, with simulated vehicles. For live service, copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig`, replace the placeholder with your [511 token](https://511.org/open-data/token), and rebuild. The key is embedded in the built app. Use separate keys for friends: 511's default 60 requests/hour is shared by all devices using a token, while the app can only count attempts on this device.
@@ -11,6 +13,8 @@ Without a key the app runs in **Demo**, with simulated vehicles. For live servic
 The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute (roughly 235 KB each time). Movement between observations is estimated from upcoming stop times.
 
 BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes; Muni slows to every 76 seconds alongside it to stay within the shared hourly limit. BART covers Daly City through Embarcadero, including 16th St Mission. Caltrain covers Bayshore through 4th & King.
+
+BART is one selectable SF corridor, showing all services on that segment rather than filtering by line color. Train positions are approximate; they are not GPS fixes.
 
 Line choices and places stay on this device. Address search uses Apple Maps. Optional location is held in memory. The map is a diagram; it intentionally simplifies route variations, distances and the positions of saved places.
 

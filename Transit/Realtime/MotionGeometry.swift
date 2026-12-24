@@ -144,4 +144,20 @@ struct MotionAlignment {
         let fraction = (meters - a.meters) / (b.meters - a.meters)
         return a.artwork + fraction * (b.artwork - a.artwork)
     }
+
+    /// Inverse alignment for deterministic demo vehicles, using the same
+    /// geographic-distance comparisons as live next-vehicle selection.
+    func meters(atArtwork artwork: Double) -> Double {
+        let sign = forward ? 1.0 : -1.0
+        let value = sign * artwork
+        guard value > sign * anchors[0].artwork else { return range.lowerBound }
+        guard value < sign * anchors[anchors.count - 1].artwork else { return range.upperBound }
+        var low = 0, high = anchors.count - 1
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if sign * anchors[mid].artwork <= value { low = mid } else { high = mid }
+        }
+        let a = anchors[low], b = anchors[high]
+        return a.meters + (artwork - a.artwork) / (b.artwork - a.artwork) * (b.meters - a.meters)
+    }
 }
