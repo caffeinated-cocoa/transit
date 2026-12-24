@@ -47,11 +47,11 @@ struct NetworkEditor: View {
 
     private let sections: [(String, String)] = [
         ("Muni Metro", "metro"),
-        ("Streetcar", "streetcar"),
-        ("Bus", "bus"),
-        ("Cable Car", "cable"),
         ("BART", "bart"),
         ("Caltrain", "train"),
+        ("Streetcar", "streetcar"),
+        ("Cable Car", "cable"),
+        ("Bus", "bus"),
     ]
 
     private var routes: [RouteChoice] {
@@ -94,9 +94,9 @@ struct NetworkEditor: View {
                 if needle.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Pick the lines you ride.")
+                            Text("Choose Your Lines")
                                 .font(.title2.weight(.semibold))
-                            Text(count == 0 ? "Try 3–10 to start." : "\(count) selected")
+                            Text(count == 0 ? "Select the lines you ride most." : "\(count) Selected")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 12) {
@@ -109,13 +109,13 @@ struct NetworkEditor: View {
                                         .lineLimit(1)
                                         .fixedSize()
                                 }
-                                .buttonStyle(.bordered)
-                                Button("Use Example Lines") {
+                                .buttonStyle(.glass)
+                                Button("Use Suggested Lines") {
                                     selected = Set(["22", "24", "F", "J", "K", "L", "M", "N"])
                                         .intersection(Set(lines.map(\.id)))
                                 }
                                 .font(.caption.weight(.semibold))
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.glass)
                             }
                             .fixedSize(horizontal: false, vertical: true)
                         }
@@ -173,16 +173,16 @@ struct NetworkEditor: View {
                     ContentUnavailableView.search(text: needle)
                 } else if needle.isEmpty {
                     Section {
-                        Button("About and Notices") { showingNotices = true }
+                        Button("Legal Notices") { showingNotices = true }
                             .foregroundStyle(.secondary)
                     } footer: {
-                        Text("Places are saved on this device.")
+                        Text("Places are stored only on your iPhone.")
                     }
                 }
             }
             .listStyle(.insetGrouped)
-            .searchable(text: $query, prompt: "Search lines")
-            .navigationTitle("Your Network")
+            .searchable(text: $query, prompt: "Search Lines")
+            .navigationTitle("Lines")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let onCancel {
@@ -217,7 +217,7 @@ struct NoticesView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
-            .navigationTitle("Notices")
+            .navigationTitle("Legal Notices")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -231,7 +231,7 @@ struct NoticesView: View {
         guard let url = Bundle.main.url(forResource: "Notices", withExtension: "txt"),
             let text = try? String(contentsOf: url, encoding: .utf8)
         else {
-            return "Third-party notices are not available."
+            return "Legal notices aren’t available."
         }
         return text
     }

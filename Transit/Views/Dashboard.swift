@@ -175,7 +175,7 @@ struct Dashboard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(panel.expanded ? "Collapse panel" : "Expand panel")
+            .accessibilityLabel(panel.expanded ? "Collapse" : "Expand")
             homePanel
         }
         .frame(width: cardWidth, height: panel.expanded ? max(rowHeight + 16, height - 16) : rowHeight + 16,
@@ -219,7 +219,7 @@ struct Dashboard: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: Circle())
-        .accessibilityLabel("Center near me")
+        .accessibilityLabel("Current Location")
     }
 
     private func pill(_ line: Line) -> some View {
@@ -241,7 +241,7 @@ struct Dashboard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Show all lines")
+            .accessibilityLabel("Show All Lines")
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(.leading, 7)

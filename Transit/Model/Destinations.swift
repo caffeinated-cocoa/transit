@@ -39,10 +39,26 @@ extension Line {
 }
 
 extension Departures.Row {
-    /// Lines sharing a platform get the last place they all go.
-    func destination(inbound: Bool) -> String {
-        guard lines.count > 1 else { return lines[0].shortDestination(inbound: inbound) }
-        if inbound { return "Downtown" }
-        return lines.allSatisfy { ["K", "L", "M"].contains($0.id) } ? "West Portal" : "Outbound"
+    /// Two departures to each place these lines go, in an order that stays put.
+    func branches(inbound isInbound: Bool, after now: Date) -> [Departures.Branch] {
+        let departures = (isInbound ? inbound : outbound).filter { $0.time > now }
+        func branch(line: String? = nil, _ destination: String, _ departures: [Departures.Departure]) -> Departures.Branch {
+            Departures.Branch(line: line, destination: destination, departures: Array(departures.prefix(2)))
+        }
+        if lines.count > 1 {
+            // Whichever comes first will do for downtown. Outbound, they part ways.
+            guard !isInbound else { return [branch("Downtown", departures)] }
+            return lines.map { line in
+                branch(line: line.id, line.shortDestination(inbound: false), departures.filter { $0.line == line.id })
+            }
+        }
+        let usual = lines[0].shortDestination(inbound: isInbound)
+        let places = Dictionary(grouping: departures) { $0.destination.isEmpty ? usual : Self.short($0.destination) }
+        guard !places.isEmpty else { return [branch(usual, [])] }
+        return places.sorted { $0.key < $1.key }.map { branch($0.key, $0.value) }
+    }
+
+    private static func short(_ station: String) -> String {
+        ["Pittsburg/Bay Point": "Bay Point", "Dublin/Pleasanton": "Dublin", "San Jose Diridon": "San Jose"][station] ?? station
     }
 }

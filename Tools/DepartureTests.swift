@@ -110,9 +110,10 @@ struct DepartureTests {
         precondition(Set(rows.map(\.id)) == ["J+N", "22"], "Lines sharing a Metro platform share a row")
         let metro = rows.first { $0.id == "J+N" }!
         precondition(metro.inbound.map(\.line) == ["N", "J"], "Any inbound train will do, soonest first")
-        precondition(metro.outbound.map(\.line) == ["N", "J"], "Outbound lists each line once")
+        let outbound = metro.branches(inbound: false, after: now)
+        precondition(outbound.map(\.line) == ["J", "N"] && outbound.map(\.departures.count) == [2, 1], "Outbound, each line is listed apart")
         precondition(metro.next.id == "N")
-        precondition(metro.destination(inbound: true) == "Downtown" && metro.destination(inbound: false) == "Outbound")
+        precondition(metro.branches(inbound: true, after: now).map(\.destination) == ["Downtown"])
         precondition(lines[0].shortDestination(inbound: false) == "Balboa Park")
         func row(_ id: String, _ metres: Double) -> Departures.Row {
             Departures.Row(lines: [line(id, [home, next])], stop: "", metres: metres, inbound: [], outbound: [])
@@ -131,17 +132,19 @@ struct DepartureTests {
                 Pattern(destination: "Daly City", stops: stops.reversed(), shape: []),
             ])
         }
-        func run(_ id: String, _ direction: Int, _ station: String, _ seconds: Double) -> TrainRun {
+        func run(_ id: String, _ direction: Int, _ station: String, _ seconds: Double, to destination: String = "") -> TrainRun {
             let time = now.addingTimeInterval(seconds)
-            return TrainRun(id: id, line: "BART", directionIndex: direction, destination: "",
+            return TrainRun(id: id, line: "BART", directionIndex: direction, destination: destination,
                             calls: [TrainRun.Call(station: station, arrival: time, departure: time)])
         }
         let rows = Departures.rows(lat: 37.765, lon: -122.4197, lines: lines, observations: [], runs: [
-            run("a", 0, "M50", 300), run("b", 0, "M50", 120), run("past", 0, "M50", -5),
+            run("a", 0, "M50", 300, to: "Dublin/Pleasanton"), run("b", 0, "M50", 120, to: "Antioch"), run("past", 0, "M50", -5),
             run("elsewhere", 0, "M20", 60), run("south", 1, "M50", 240),
         ], now: now)
         precondition(rows.count == 1, "BART is one service")
         precondition(rows[0].inbound.map(\.time) == [120, 300].map { now.addingTimeInterval($0) })
+        precondition(rows[0].branches(inbound: true, after: now).map(\.destination) == ["Antioch", "Dublin"], "Trains are listed by where they end")
+        precondition(rows[0].branches(inbound: false, after: now).map(\.destination) == ["Daly City"])
         precondition(rows[0].outbound.map(\.time) == [now.addingTimeInterval(240)], "Trains can be boarded at the last stop on the map")
         precondition(Departures.displayName("San Francisco Caltrain Northbound") == "San Francisco")
         precondition(Departures.displayName("Duboce Ave & Church St") == "Duboce & Church")

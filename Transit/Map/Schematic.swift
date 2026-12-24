@@ -19,7 +19,7 @@ struct Schematic {
                 guard line.id == bart?.id else { return nil }
                 return Self.bart(corridors).track(for: line)
             }
-            if let drawing = Self.drawing(for: line.id, corridors: corridors) {
+            if let drawing = Self.drawing(for: line.id, corridors: corridors) ?? Self.drawn[line.id] {
                 return drawing.track(for: line)
             }
             let regular = line.id.hasSuffix("R") ? lines.first { $0.id == line.id.dropLast() } : nil
@@ -51,7 +51,7 @@ struct Schematic {
         }
 
         func missionStreet(at x: CGFloat) -> CGPoint {
-            let shift: CGFloat = 41 / sqrt(2)
+            let shift: CGFloat = 29
             return point(x + shift, 710 - x + shift)
         }
 
@@ -71,7 +71,7 @@ struct Schematic {
         }
     }
 
-    private struct Drawing {
+    struct Drawing {
         let vertices: [CGPoint]
         let stops: [MapStop]
 
@@ -186,9 +186,9 @@ struct Schematic {
                     stop("Duboce Park", 284, 332, .local),
                     stop("Cole Valley", 235, 381),
                     stop("Inner Sunset", 196, 420),
-                    stop("Judah & 19th", 142, 428),
-                    stop("Sunset Blvd", 100, 428),
-                    stop("Judah & 43rd", 72, 428, .local),
+                    stop("Judah & 19th", Grid.nineteenthAve, 428),
+                    stop("Sunset Blvd", Grid.sunset, 428),
+                    stop("Judah & 43rd", 70, 428, .local),
                     stop("Ocean Beach", 48, 428, .terminal),
                 ]
             )
@@ -217,11 +217,11 @@ struct Schematic {
             )
         case "CT":
             return Drawing(
-                vertices: points([(440, 668), (440, 620), (485, 575), (485, 371)]),
+                vertices: points([(440, 668), (440, 640), (505, 575), (505, 365)]),
                 stops: [
                     stop("Bayshore Caltrain", 440, 668, .terminal),
-                    stop("22nd Street", 485, 505),
-                    stop("4th & King", 485, 371, .terminal),
+                    stop("22nd Street", 505, 520),
+                    stop("4th & King", 505, 365, .terminal),
                 ]
             )
         default:
@@ -267,18 +267,18 @@ struct Schematic {
     private static func vanNess(corridors c: Corridors) -> Drawing {
         let x = 400 - c.missionGap
         // Ocean Avenue leaves Mission westward, ending beside the K at City College.
-        let ocean = point(328, 606)
+        let ocean = point(934 - Grid.ocean, Grid.ocean)
         return Drawing(
-            vertices: [point(x, 125), point(x, 934 - x), ocean, point(265, 606)],
+            vertices: [point(x, 125), point(x, 934 - x), ocean, point(265, Grid.ocean)],
             stops: [
                 stop("Van Ness & North Point", x, 125, .terminal),
-                stop("Van Ness & Union", x, 165, .local),
+                stop("Van Ness & Union", x, Grid.union, .local),
                 stop("Van Ness & Sutter", x, 242, .local),
                 stop("Van Ness", x, 316),
                 stop("16th & Mission", x, 462),
                 stop("24th & Mission", x, 520),
                 stop("Ocean & Mission", ocean),
-                stop("City College", 265, 606, .terminal),
+                stop("City College", 265, Grid.ocean, .terminal),
             ]
         )
     }
@@ -294,9 +294,8 @@ struct Schematic {
             return Drawing(
                 vertices: vertices + Metro.l.curve + points([(66, 534), (50, 550), (50, 592)]),
                 stops: stops + [
-                    stop("Taraval & 19th", 138, 534),
-                    stop("Taraval & 30th", 108, 534, .local),
-                    stop("Taraval & Sunset", 84, 534),
+                    stop("Taraval & 19th", Grid.nineteenthAve, 534),
+                                        stop("Taraval & Sunset", Grid.sunset, 534),
                     stop("Taraval & 46th", 50, 560, .local),
                     stop("SF Zoo", 50, 592, .terminal),
                 ]
@@ -311,7 +310,7 @@ struct Schematic {
                 stops: sharedStops + [
                     stop("Ocean & Junipero Serra", 180, 590),
                     stop("Ocean & Miramar", 218, 590, .local),
-                    stop("City College", 265, 606),
+                    stop("City College", 265, Grid.ocean),
                     stop("Balboa Park", 265, 630, .terminal),
                 ]
             )
@@ -342,6 +341,15 @@ struct Schematic {
             ] + c.marketStops("BART", through: 430).reversed()
         )
     }
+
+    /// The favorites, drawn above.
+    static let first: Set = ["14", "14R", "22", "24", "49", "BART", "CT", "F", "J", "K", "L", "M", "N", "T"]
+
+    /// The rest, in a file for each part of the city. See `Grid` for the streets.
+    static let drawn = [
+        richmond, fulton, park, sunset, southwest, hills, cable, north, bayshore, mission, southeast, owls,
+    ]
+        .reduce(into: [String: Drawing]()) { $0.merge($1) { first, _ in first } }
 
     private static func projectedVertices(_ pattern: Pattern, tolerance: CGFloat) -> [CGPoint] {
         let shape = pattern.shape.compactMap { row -> CGPoint? in

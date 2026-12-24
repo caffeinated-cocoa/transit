@@ -105,9 +105,9 @@ final class LiveTransit {
                 }
                 switch error {
                 case VehicleFeed.Failure.rateLimited, VehicleFeed.Failure.httpStatus(429):
-                    failures[service] = "511’s hourly limit was reached. We’ll retry automatically."
+                    failures[service] = "The hourly 511 limit has been reached. Updates will resume automatically."
                 default:
-                    failures[service] = "Could not refresh right now."
+                    failures[service] = "Live information isn’t available right now."
                 }
             }
         }

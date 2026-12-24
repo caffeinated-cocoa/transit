@@ -17,11 +17,6 @@ extension [Place] {
 /// Lets the rider pick their own card and turns its addresses into places.
 /// The system picker needs no permission, and the contact is not kept.
 struct ContactCardButton: View {
-    var title = "Fill In from Contacts…"
-    /// Fills the width, for setup screens.
-    var wide = false
-    /// Preview launches show the picker but ignore what was picked.
-    var discards = false
     /// Called with the places found, and whether anything was skipped.
     let onImport: ([Place], Bool) -> Void
 
@@ -30,18 +25,17 @@ struct ContactCardButton: View {
     @State private var message: String?
 
     var body: some View {
-        VStack(alignment: wide ? .center : .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { picking = true } label: {
+                Label(working ? "Finding Addresses…" : "Add from Contacts…", systemImage: "person.crop.circle")
+            }
+            .disabled(working)
             if let message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
-            Button { picking = true } label: {
-                Text(working ? "Finding Addresses…" : title).frame(maxWidth: wide ? .infinity : nil)
-            }
-            .disabled(working)
         }
         .background {
             ContactPicker(isPresented: $picking) { contact in
-                guard !discards else { return onImport([], false) }
                 add(contact)
             }
             .accessibilityHidden(true)
@@ -59,7 +53,7 @@ struct ContactCardButton: View {
                     .replacingOccurrences(of: "\n", with: ", ")) }
             }
         guard !wanted.isEmpty else {
-            message = "That card has no home or work address."
+            message = "This contact doesn’t have a home or work address."
             return
         }
         working = true
@@ -70,17 +64,17 @@ struct ContactCardButton: View {
             for entry in wanted {
                 let items = try? await MKGeocodingRequest(addressString: entry.address)?.mapItems
                 guard let coordinate = items?.first?.location.coordinate else {
-                    problems.append("Couldn’t find your \(entry.name) address.")
+                    problems.append("The \(entry.name) address couldn’t be found.")
                     continue
                 }
                 guard isInSanFrancisco(coordinate) else {
-                    problems.append("\(entry.name) is outside San Francisco, so it wasn’t added.")
+                    problems.append("\(entry.name) wasn’t added because it’s outside San Francisco.")
                     continue
                 }
                 places.append(Place(name: entry.name, icon: entry.icon, lat: coordinate.latitude, lon: coordinate.longitude))
             }
             working = false
-            let added = places.isEmpty ? [] : ["Added \(places.map(\.name).joined(separator: " and "))."]
+            let added = places.isEmpty ? [] : ["\(places.map(\.name).joined(separator: " and ")) added."]
             message = (added + problems).joined(separator: "\n")
             onImport(places, !problems.isEmpty)
         }

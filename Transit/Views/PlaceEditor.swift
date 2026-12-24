@@ -4,163 +4,213 @@ import MapKit
 struct PlaceEditor: View {
     @Binding var places: [Place]
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var search = PlaceSearch()
-    @State private var editing: Place?
-    @State private var draft: Place?
-    @State private var name = ""
-    @State private var icon = "mappin"
-    @State private var showingForm = false
-
-    private let icons = ["house.fill", "briefcase.fill", "heart.fill", "star.fill", "fork.knife", "mappin"]
 
     var body: some View {
         NavigationStack {
             List {
-                if !search.query.isEmpty {
-                    Section("Search San Francisco") {
-                        if search.results.isEmpty && !search.isSearching {
-                            Text("No matches yet")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(search.results, id: \.self) { result in
-                            Button {
-                                search.choose(result) { coordinate, suggestedName in
-                                    guard isInSanFrancisco(coordinate) else {
-                                        search.outsideSanFrancisco = true
-                                        return
-                                    }
-                                    name = suggestedName
-                                    icon = "mappin"
-                                    let place = Place(name: suggestedName, icon: icon, lat: coordinate.latitude, lon: coordinate.longitude)
-                                    draft = place
-                                    editing = nil
-                                    showingForm = true
-                                }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(result.title).foregroundStyle(.primary)
-                                    if !result.subtitle.isEmpty {
-                                        Text(result.subtitle).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if !places.isEmpty {
-                    Section("Your places") {
-                        ForEach(places) { place in
-                            Button {
-                                editing = place
-                                name = place.name
-                                icon = place.icon
-                                showingForm = true
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: place.icon)
-                                        .foregroundStyle(.tint)
-                                        .frame(width: 24)
-                                    Text(place.name).foregroundStyle(.primary)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            .swipeActions {
-                                Button("Delete", role: .destructive) {
-                                    places.removeAll { $0.id == place.id }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    ContentUnavailableView(
-                        "No saved places",
-                        systemImage: "mappin.and.ellipse",
-                        description: Text("Search for an address or place.")
-                    )
-                }
-                if search.query.isEmpty {
-                    Section {
-                        ContactCardButton { found, _ in places.replaceByIcon(found) }
-                    }
-                }
-                if search.outsideSanFrancisco {
-                    Text("That result is outside San Francisco. Try a nearby address.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
                 Section {
-                    Text("Search San Francisco with Apple Maps.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    PlaceRows(places: $places)
+                } footer: {
+                    Text(PlaceRows.privacy)
                 }
             }
-            .listStyle(.insetGrouped)
             .navigationTitle("Saved Places")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search.query, prompt: "Address or place")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showingForm) {
-                placeForm
-                    .presentationDetents([.medium])
+        }
+    }
+}
+
+/// Home, Work and anywhere else, as rows of a list. Setup and Saved Places share them.
+struct PlaceRows: View {
+    static let privacy = "Addresses are found using Apple Maps. Your places are stored only on your iPhone."
+
+    @Binding var places: [Place]
+
+    private enum Sheet: Identifiable {
+        case find(name: String?, icon: String)
+        case edit(Place)
+        var id: String {
+            switch self {
+            case let .find(name, _): "find \(name ?? "")"
+            case let .edit(place): place.id.uuidString
+            }
+        }
+    }
+    @State private var sheet: Sheet?
+
+    var body: some View {
+        Group {
+            usual("Home", "house.fill")
+            usual("Work", "briefcase.fill")
+            ForEach(places.filter { !["house.fill", "briefcase.fill"].contains($0.icon) }, content: row)
+            Button { sheet = .find(name: nil, icon: "mappin") } label: { Label("Add Place", systemImage: "plus") }
+            ContactCardButton { found, _ in places.replaceByIcon(found) }
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case let .find(name, icon):
+                PlaceFinder(name: name, icon: icon) { place in
+                    if name == nil { places.append(place) } else { places.replaceByIcon([place]) }
+                }
+            case let .edit(place):
+                NavigationStack { PlaceForm(place: place, onSave: update) { places.removeAll { $0.id == place.id } } }
+                    .presentationDetents([.medium, .large])
             }
         }
     }
 
-    private var placeForm: some View {
+    @ViewBuilder private func usual(_ name: String, _ icon: String) -> some View {
+        if let place = places.first(where: { $0.icon == icon }) {
+            row(place)
+        } else {
+            Button { sheet = .find(name: name, icon: icon) } label: {
+                LabeledContent { Text("Add").foregroundStyle(.tint) } label: { label(name, icon) }
+            }
+        }
+    }
+
+    private func row(_ place: Place) -> some View {
+        Button { sheet = .edit(place) } label: {
+            LabeledContent {
+                Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Added")
+            } label: { label(place.name, place.icon) }
+        }
+        .swipeActions {
+            Button("Delete", role: .destructive) { places.removeAll { $0.id == place.id } }
+        }
+    }
+
+    private func label(_ name: String, _ icon: String) -> some View {
+        Label { Text(name).foregroundStyle(Color.primary) } icon: { Image(systemName: icon) }
+    }
+
+    private func update(_ place: Place) {
+        guard let index = places.firstIndex(where: { $0.id == place.id }) else { return }
+        places[index] = place
+    }
+}
+
+/// Finds an address. The keyboard offers the rider's own, as the field says what it's for.
+private struct PlaceFinder: View {
+    /// Nil for a place that has yet to be named.
+    let name: String?
+    let icon: String
+    let onAdd: (Place) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var search = PlaceSearch()
+    @FocusState private var focused: Bool
+    @State private var found: Place?
+
+    var body: some View {
         NavigationStack {
-            Form {
-                TextField("Name", text: $name)
-                Section("Icon") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
-                        ForEach(icons, id: \.self) { symbol in
-                            Button {
-                                icon = symbol
-                            } label: {
-                                Image(systemName: symbol)
-                                    .font(.title3)
-                                    .foregroundStyle(icon == symbol ? Color.accentColor : Color.secondary)
-                                    .frame(width: 44, height: 44)
-                                    .background(icon == symbol ? Color.accentColor.opacity(0.12) : Color.clear, in: Circle())
+            List {
+                Section {
+                    TextField(name == nil ? "Place or Address" : "Address", text: $search.query)
+                        .textContentType(.fullStreetAddress)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($focused)
+                } footer: {
+                    if search.outsideSanFrancisco { Text("This place is outside San Francisco.") }
+                }
+                Section {
+                    ForEach(search.results, id: \.self) { result in
+                        Button { choose(result) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(result.title).foregroundStyle(Color.primary)
+                                if !result.subtitle.isEmpty {
+                                    Text(result.subtitle).font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(symbol.replacingOccurrences(of: ".", with: " "))
-                            .accessibilityAddTraits(icon == symbol ? .isSelected : [])
                         }
                     }
-                    .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("Edit Place")
+            .navigationTitle(name ?? "Add Place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showingForm = false }
+                    Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if let old = editing,
-                           let index = places.firstIndex(where: { $0.id == old.id }) {
-                            var updated = old
-                            updated.name = cleanedName
-                            updated.icon = icon
-                            places[index] = updated
-                        } else if var newPlace = draft {
-                            newPlace.name = cleanedName
-                            newPlace.icon = icon
-                            places.append(newPlace)
+            }
+            .navigationDestination(item: $found) { place in
+                PlaceForm(place: place) { onAdd($0); dismiss() }
+            }
+            .onAppear { focused = true }
+        }
+    }
+
+    private func choose(_ result: MKLocalSearchCompletion) {
+        search.choose(result) { coordinate, title in
+            guard isInSanFrancisco(coordinate) else {
+                search.outsideSanFrancisco = true
+                return
+            }
+            let place = Place(name: name ?? title, icon: icon, lat: coordinate.latitude, lon: coordinate.longitude)
+            guard name != nil else { return found = place }
+            onAdd(place)
+            dismiss()
+        }
+    }
+}
+
+/// A place's name and symbol.
+private struct PlaceForm: View {
+    @State var place: Place
+    let onSave: (Place) -> Void
+    var onDelete: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    private static let icons = [
+        ("mappin", "Pin"), ("heart.fill", "Heart"), ("star.fill", "Star"), ("fork.knife", "Food"), ("cup.and.saucer.fill", "Coffee"),
+        ("dumbbell.fill", "Gym"), ("graduationcap.fill", "School"), ("figure.2", "Friends"), ("house.fill", "Home"), ("briefcase.fill", "Work"),
+    ]
+    private var name: String { place.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $place.name)
+            Section("Icon") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
+                    ForEach(Self.icons, id: \.0) { symbol, title in
+                        let selected = place.icon == symbol
+                        Button { place.icon = symbol } label: {
+                            Image(systemName: symbol)
+                                .font(.title3)
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                .frame(width: 44, height: 44)
+                                .background(selected ? Color.accentColor.opacity(0.12) : Color.clear, in: Circle())
                         }
-                        showingForm = false
-                        draft = nil
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(title)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .padding(.vertical, 4)
+            }
+            if let onDelete {
+                Button("Delete Place", role: .destructive) { onDelete(); dismiss() }
+            }
+        }
+        .navigationTitle(onDelete == nil ? "Name" : "Edit Place")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if onDelete != nil {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") {
+                    place.name = name
+                    onSave(place)
+                    dismiss()
+                }
+                .disabled(name.isEmpty)
             }
         }
     }
@@ -208,8 +258,6 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency MKL
                 self?.isSearching = false
                 guard let item = response?.mapItems.first else { return }
                 onSelect(item.location.coordinate, completion.title)
-                self?.query = ""
-                self?.results = []
             }
         }
     }

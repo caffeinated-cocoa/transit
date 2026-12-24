@@ -37,10 +37,10 @@ struct HomePanel: View {
     private var failed: [LiveTransit.Service] { services.filter { live.failures[$0] != nil } }
     private var lastUpdate: Date? { services.lazy.compactMap { live.updates[$0] }.first }
     private var status: String {
-        if live.demo { return "Demo" }
-        if services.contains(where: { live.updates[$0] == nil && live.failures[$0] == nil }) { return "Updating" }
-        if failed.isEmpty { return "Live" }
-        return failed.count == services.count ? "Offline" : "Partly live"
+        if live.demo { return "Simulated" }
+        if services.contains(where: { live.updates[$0] == nil && live.failures[$0] == nil }) { return "Updating…" }
+        if failed.isEmpty { return "Available" }
+        return failed.count == services.count ? "Unavailable" : "Partially Available"
     }
 
     var body: some View {
@@ -61,7 +61,7 @@ struct HomePanel: View {
                                     }
                                 }
                             } else {
-                                Button(locator.state == .locating ? "Finding You…" : "Use My Location", systemImage: "location") {
+                                Button(locator.state == .locating ? "Locating…" : "Use Current Location", systemImage: "location") {
                                     if locator.state == .denied { state.locationProblem = .denied } else { locator.locate() }
                                 }
                                 .disabled(locator.state == .locating)
@@ -99,7 +99,7 @@ struct HomePanel: View {
         } message: {
             Text(statusMessage)
         }
-        .alert("Location", isPresented: Binding(get: { state.locationProblem != nil },
+        .alert(state.locationProblem == .denied ? "Location Access Is Off" : "Location Not Available", isPresented: Binding(get: { state.locationProblem != nil },
                                                 set: { if !$0 { state.locationProblem = nil } }),
                presenting: state.locationProblem) { problem in
             if problem == .denied {
@@ -112,8 +112,8 @@ struct HomePanel: View {
             }
         } message: { problem in
             Text(problem == .denied
-                 ? "Location access is off. Allow it in Settings, then try again."
-                 : "Couldn’t get a San Francisco location. Try again.")
+                 ? "To see what’s nearby, allow location access in Settings."
+                 : "Your location couldn’t be determined, or it’s outside San Francisco.")
         }
     }
 
@@ -147,7 +147,7 @@ struct HomePanel: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(status)
-        .accessibilityHint(state.expanded ? "Collapses the panel" : "Expands the panel")
+        .accessibilityHint(state.expanded ? "Shows less" : "Shows more")
     }
 
     /// The closest lines and their next departures.
@@ -159,7 +159,7 @@ struct HomePanel: View {
                 NearbyStrip(rows: rows, selectedLine: selectedLine, now: now, onPick: pick)
                     .padding(.leading, 22)
                     .accessibilityElement(children: .contain)
-                    .accessibilityAction(named: "Expand panel") { state.level = .medium }
+                    .accessibilityAction(named: "Expand") { state.level = .medium }
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -184,20 +184,20 @@ struct HomePanel: View {
     @ViewBuilder private var settings: some View {
         Button("Edit Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
         Button("Saved Places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
-        Button("About", systemImage: "info.circle") { state.showingNotices = true }
+        Button("Legal Notices", systemImage: "info.circle") { state.showingNotices = true }
         Button { state.showingStatus = true } label: {
             LabeledContent("Transit Data") {
-                Text(lastUpdate.map { "\(status), \($0.formatted(date: .omitted, time: .shortened))" } ?? status)
+                Text(failed.isEmpty ? lastUpdate.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" } ?? status : status)
             }
             .foregroundStyle(.primary)
         }
     }
 
     private var statusMessage: String {
-        if live.demo { return "These vehicles are simulated. Add a 511 key in Xcode to see live service." }
+        if live.demo { return "Vehicles are simulated. To see live service, add a 511 key in Xcode." }
         var parts = failed.map { "\($0.name): \(live.failures[$0] ?? "")" }
-        if services.contains(.muni) { parts.append("Muni positions come from 511.") }
-        if services.contains(where: { $0 != .muni }) { parts.append("BART and Caltrain positions are estimated from station times.") }
+        if services.contains(.muni) { parts.append("Muni locations are provided by 511.") }
+        if services.contains(where: { $0 != .muni }) { parts.append("BART and Caltrain locations are estimated from station times.") }
         return parts.joined(separator: "\n")
     }
 }

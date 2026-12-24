@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Two short screens shown once: location, then Home and Work.
+/// Two short screens shown once: location, then places.
 struct Welcome: View {
     let model: TransitModel
     let locator: Locator
@@ -10,15 +10,17 @@ struct Welcome: View {
 
     var body: some View {
         NavigationStack {
-            SetupPage(icon: "location.fill", title: "See What’s Coming",
-                      text: "Transit uses your location to show the buses and trains heading toward you.") {
+            SetupPage(icon: "location.fill", title: "See What’s Nearby",
+                      text: "Transit SF uses your location to show nearby stops and the next buses and trains.",
+                      privacy: "Your location stays on your iPhone.") {
+            } actions: {
                 Button {
                     locator.locate()
                     if locator.enabled && locator.authorization == .notDetermined { asking = true } else { showingPlaces = true }
                 } label: {
-                    Text("Continue").frame(maxWidth: .infinity)
+                    Text("Continue")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(asking)
             }
             .navigationDestination(isPresented: $showingPlaces) { WelcomePlaces(model: model) }
@@ -33,58 +35,84 @@ struct Welcome: View {
 
 private struct WelcomePlaces: View {
     let model: TransitModel
-    @State private var added = false
+    @State private var places: [Place]
+
+    init(model: TransitModel) {
+        self.model = model
+        _places = State(initialValue: model.places)
+    }
 
     var body: some View {
-        SetupPage(icon: "house.fill", title: "Add Home and Work",
-                  text: "Choose your contact card to put them on the map. Addresses are looked up with Apple Maps and saved only on this iPhone.") {
-            ContactCardButton(title: "Choose Contact Card", wide: true, discards: model.preview) { found, partial in
-                guard !found.isEmpty else { return }
-                var places = model.places
-                places.replaceByIcon(found)
-                model.savePlaces(places)
-                // Stay to explain when something couldn't be added.
-                if partial { added = true } else { model.finishWelcome() }
-            }
-            .buttonStyle(.borderedProminent)
-            Button(added ? "Continue" : "Set Up Later") { model.finishWelcome() }
+        SetupPage(icon: "mappin.and.ellipse", title: "Add Your Places",
+                  text: "Keep home, work, and the places you visit regularly on your map.", privacy: PlaceRows.privacy) {
+            PlaceRows(places: $places)
+        } actions: {
+            Button("Continue") { model.finishWelcome() }
+                .buttonStyle(.glassProminent)
+                .disabled(places.isEmpty)
+            Button("Set Up Later") { model.finishWelcome() }
+                .buttonStyle(.glass)
+        }
+        .onChange(of: places) {
+            // Preview launches never save.
+            if !model.preview { model.savePlaces(places) }
         }
     }
 }
 
-/// The system's setup layout: a symbol, a title and a sentence, with the actions at the bottom.
-private struct SetupPage<Actions: View>: View {
+/// Laid out like the system's own setup: leading text at the top, with privacy and actions at the bottom.
+private struct SetupPage<Rows: View, Actions: View>: View {
     let icon: String
     let title: String
     let text: String
+    let privacy: String
+    @ViewBuilder let rows: Rows
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
+        List {
+            VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 64))
+                    .font(.system(size: 52))
                     .foregroundStyle(.tint)
-                    .frame(height: 80)
+                    .frame(height: 64)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(text)
+                    .foregroundStyle(.secondary)
             }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
-            .padding(.top, 64)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 8, trailing: 8))
+            .listRowBackground(Color.clear)
+            Section { rows }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 16) { actions }
-                .controlSize(.large)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
-                .frame(maxWidth: 520)
+        // An unseen title keeps the room for a back button, so that every page starts at the same height.
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
+        .safeAreaBar(edge: .bottom) {
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    Handshake()
+                        .fill(.tint)
+                        .frame(width: 30, height: 22)
+                        .accessibilityHidden(true)
+                    Text(privacy)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.bottom, 4)
+                Group { actions }
+                    .font(.headline)
+                    .controlSize(.extraLarge)
+                    .buttonSizing(.flexible)
+            }
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 12)
         }
     }
 }

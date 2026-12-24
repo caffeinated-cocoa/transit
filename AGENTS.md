@@ -14,6 +14,9 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 - `Tools/compile.py` compiles three local GTFS archives into `Transit/Resources/network.json`. Keep pattern zero in the same order as the schematic track. Stop IDs are strings; a Muni stop code may be the stop ID plus 10000.
 - `Transit/Model/Network.swift` is the shared contract. Geographic points use latitude then longitude. Artwork points use x right, y down in a 660 × 700 space, with the wider bay drawn beyond it. Marker angles are clockwise radians from the positive x-axis.
 - `Transit/Map/` owns geometry and Canvas drawing. Avoid work proportional to the whole network during animation. Preserve major turns, consistent lane order and stop order. Use the 22, 24, F, J, K, L, M and N together for visual review.
+- `Transit/Map/Grid.swift` gives each street one coordinate. Lines on the same street share it exactly and draw as side-by-side stripes. Scenery streets in `Geometry.swift` end at the water or another street; a test checks this.
+- `Transit/Map/Routes/` holds the drawn lines, one file per area. `bash Tools/routes.sh <Area> <line…>` checks and renders them from a snapshot; delete `.build/Routes/map` and `.build/Routes/good` after changing other Map sources. Its "almost on top" notes are expected where stripes round a corner.
+- `Transit/Map/Emblems.swift` holds neighborhood names and symbols. Each should show the neighborhood's real character. No car symbols.
 - `Tools/parks.py` compiles DataSF park outlines into `Transit/Resources/parks.json`. `Transit/Map/Surroundings.swift` holds scenery outside the city.
 - `Drawing.Plan` places every name once for the whole map at stepped zoom levels, never by what is on screen, so panning can't move a label. `MapViewport` draws it in tiles inside a `UIScrollView`.
 - `Transit/Views/VehicleLayer.swift` holds live vehicles as views inside the scrolled map. Minutes appear only on the focused line.

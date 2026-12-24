@@ -20,8 +20,8 @@ struct LineRow: View {
                         .lineLimit(1)
                     if let departures {
                         Group {
-                            times(departures.destination(inbound: true), departures.inbound, named: false)
-                            times(departures.destination(inbound: false), departures.outbound, named: departures.lines.count > 1)
+                            ForEach(departures.branches(inbound: true, after: now), content: times)
+                            ForEach(departures.branches(inbound: false, after: now), content: times)
                         }
                         .font(.subheadline)
                         .monospacedDigit()
@@ -37,25 +37,21 @@ struct LineRow: View {
     }
 
     /// "Downtown    4, 12 min"
-    private func times(_ destination: String, _ departures: [Departures.Departure], named: Bool) -> some View {
-        let shown = departures.filter { $0.time > now }
+    private func times(_ branch: Departures.Branch) -> some View {
+        let minutes = branch.departures.map { $0.minutes(from: now) }
         var list = Text("")
-        var spoken: [String] = []
-        for (index, departure) in shown.enumerated() {
-            let minutes = departure.minutes(from: now)
-            // Outbound lines part ways, so say which one it is.
-            let name = Text(named ? "\(departure.line) " : "").foregroundStyle(.secondary)
-            let value = Text(minutes == 0 ? "Now" : "\(minutes)").fontWeight(index == 0 ? .bold : .regular)
-            let ending = Text(index < shown.count - 1 ? ", " : minutes == 0 ? "" : " min").foregroundStyle(.secondary)
-            list = Text("\(list)\(name)\(value)\(ending)")
-            spoken.append((named ? "\(departure.line) " : "") + (minutes == 0 ? "now" : "\(minutes) minutes"))
+        for (index, value) in minutes.enumerated() {
+            let time = Text(value == 0 ? "Now" : "\(value)").fontWeight(index == 0 ? .bold : .regular)
+            let ending = Text(index < minutes.count - 1 ? ", " : value == 0 ? "" : " min").foregroundStyle(.secondary)
+            list = Text("\(list)\(time)\(ending)")
         }
         return HStack(spacing: 8) {
-            Text(destination).foregroundStyle(.secondary)
+            Text("\(Text(branch.line.map { "\($0) " } ?? "").fontWeight(.semibold))\(branch.destination)")
+                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            (shown.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
+            (minutes.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
                 .layoutPriority(1)
-                .accessibilityLabel(shown.isEmpty ? "no times" : spoken.joined(separator: ", "))
+                .accessibilityLabel(minutes.isEmpty ? "no times" : minutes.map { $0 == 0 ? "now" : "\($0) minutes" }.joined(separator: ", "))
         }
     }
 }

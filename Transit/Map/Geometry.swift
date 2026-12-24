@@ -105,7 +105,14 @@ struct Street {
 
     init(_ name: String, _ coordinates: [(CGFloat, CGFloat)], major: Bool = false) {
         self.name = name
-        points = coordinates.map { CGPoint(x: $0.0, y: $0.1) }
+        points = soften(coordinates.map { CGPoint(x: $0.0, y: $0.1) }, radius: 11)
+        self.major = major
+    }
+
+    /// A road with its curves already drawn, such as one along the shore.
+    init(_ name: String, _ points: [CGPoint], major: Bool = false) {
+        self.name = name
+        self.points = points
         self.major = major
     }
 }
@@ -113,25 +120,30 @@ struct Street {
 extension Schematic {
     /// Faint orientation streets. Where a curated line runs along one, the
     /// street is that line's own geometry. They never depend on the selection.
+    /// Each ends at the water or on another street, never in the middle of nowhere.
     static let streets: [Street] = [
-        Street("Market St", [(250, 460), (515, 195)], major: true),
-        Street("Geary Blvd", [(40, 250), (460, 250)], major: true),
-        Street("Divisadero St", [(269, 182), (269, 392)], major: true),
-        Street("Castro St", [(269, 392), (269, 535)]),
-        Street("Van Ness Ave", [(380, 125), (380, 330)], major: true),
-        Street("19th Ave", [(170, 106), (152, 178), (120, 222), (120, 650)], major: true),
-        Street("The Embarcadero", [(370, 95), (475, 95), (556, 176), (556, 300), (508, 348)]),
-        Street("3rd St", [(505, 300), (545, 340), (545, 500), (520, 525), (520, 590), (470, 640), (470, 682)], major: true),
-        Street("16th St", [(250, 462), (525, 462)]),
-        Street("Fillmore St", [(310, 135), (310, 320)]),
-        Street("Church St", [(345, 368), (345, 580)]),
-        Street("Haight St", [(196, 300), (380, 300)]),
-        Street("Judah St", [(48, 428), (188, 428)]),
-        Street("Taraval St", [(50, 534), (176, 534)]),
-        Street("Ocean Ave", [(146, 564), (172, 590), (255, 590), (265, 600)]),
-        Street("Geneva Ave", [(265, 606), (394, 606)]),
-        Street("Columbus Ave", [(470, 198), (390, 118)]),
-        Street("Lombard St", [(236, 165), (420, 165)]),
+        Street("Market St", [(269, 441), (546.2, 163.8)], major: true),
+        Street("Mission St", [(561.6, 206.4), (420, 348), (420, 568), (294, 694)], major: true),
+        Street("Geary Blvd", [(33.4, 250), (460, 250)], major: true),
+        Street("Great Highway", inland(greatHighway, -2), major: true),
+        Street("Divisadero St", [(269, 165), (269, 441)], major: true),
+        Street("Van Ness Ave", [(380, 72), (380, 330)], major: true),
+        Street("Lombard St", [(166, 111), (220, 165), (380, 165)], major: true),
+        Street("19th Ave", [(177, 98), (152, 125), (152, 340), (120, 372), (120, 650), (164, 694), (294, 694)], major: true),
+        Street("The Embarcadero", inland(embarcadero, 2) + [point(530.5, 325.5)], major: true),
+        Street("3rd St", [(457.5, 252.5), (545, 340), (545, 500), (520, 525), (520, 590), (466, 644)], major: true),
+        Street("Castro St", [(269, 441), (269, 569), (344, 644)], major: true),
+        Street("Geneva Ave", [(466, 644), (344, 644)], major: true),
+        Street("Portola Dr", [(176, 534), (269, 441)]),
+        Street("24th St", [(269, 520), (525, 520)]),
+        Street("16th St", [(269, 462), (545, 462)]),
+        Street("Fillmore St", [(310, 165), (310, 300)]),
+        Street("Church St", [(345, 365), (345, 643)]),
+        Street("Haight St", [(229, 350), (229, 300), (410, 300)]),
+        Street("Judah St", [(30.2, 428), (188, 428), (229, 387), (229, 350)]),
+        Street("Taraval St", [(28.6, 534), (176, 534)]),
+        Street("Ocean Ave", [(120, 590), (255, 590), (277, 612), (376, 612)]),
+        Street("Columbus Ave", [(491, 219), (380, 108)]),
     ]
 
     /// The city and the peninsula below it, down around the foot of the bay.
@@ -146,13 +158,32 @@ extension Schematic {
         (22, 786), (16, 752), (30, 712), (30, 660),
     ]), radius: 24)
 
+    /// Moves a shore sideways, to the right of its direction, so that a road's outer edge meets the water.
+    private static func inland(_ shore: [CGPoint], _ amount: CGFloat) -> [CGPoint] {
+        shore.indices.map { index in
+            let a = shore[max(index - 1, 0)], b = shore[min(index + 1, shore.count - 1)]
+            let length = max(distance(a, b), 0.001)
+            return point(shore[index].x - (b.y - a.y) / length * amount, shore[index].y + (b.x - a.x) / length * amount)
+        }
+    }
+
+    /// The Embarcadero is the city's edge from Fisherman's Wharf to the ballpark.
+    private static let embarcadero = soften(points([
+        (380, 69.7), (400, 68), (446, 76), (478, 84), (500, 96), (532, 128), (540, 154), (558, 172),
+        (562, 200), (574, 222), (574, 282),
+    ]), radius: 11)
+
+    /// So is the Great Highway along Ocean Beach, before it turns inland below Lake Merced.
+    private static let greatHighway = points([(31, 250), (32, 262), (26, 340), (28, 440), (26, 560), (30, 660)])
+        + soften(points([(30, 668), (30, 674), (52, 696), (200, 696)]), radius: 11)
+
     private static let citysShore = points([
         (26, 560), (28, 440), (26, 340), (32, 262),
         (30, 232), (44, 214), (72, 210), (96, 218), (112, 196), (130, 168),
         (146, 128), (160, 104), (176, 96), (192, 108), (226, 116), (270, 112),
-        (296, 100), (318, 104), (332, 88), (352, 72), (400, 68), (446, 76),
-        (478, 84), (500, 96), (532, 128), (540, 154), (558, 172), (562, 200),
-        (574, 222), (574, 292), (586, 318), (572, 338), (560, 348), (553, 353),
+        (296, 100), (318, 104), (332, 88), (352, 72),
+    ]) + embarcadero + points([
+        (574, 292), (586, 318), (572, 338), (560, 348), (553, 353),
         (553, 359), (566, 361), (568, 374), (562, 430), (572, 460), (594, 468),
         (592, 476), (582, 478), (594, 486), (590, 498), (564, 503), (562, 516),
         (553, 524), (553, 531), (568, 533), (604, 548), (610, 560), (594, 568),
@@ -204,9 +235,13 @@ extension Schematic {
 
     static let islands: [[CGPoint]] = [
         // Alcatraz, Yerba Buena and Treasure Island.
-        points([(428, 42), (436, 36), (450, 38), (456, 45), (446, 50), (433, 49)]),
-        points([(590, 186), (602, 176), (616, 180), (620, 196), (608, 208), (594, 202)]),
-        points([(586, 136), (608, 130), (616, 170), (596, 176)]),
+        soften(points([(428, 42), (436, 36), (450, 38), (456, 45), (446, 50), (433, 49)]), radius: 5, closed: true),
+        // Yerba Buena is round and wooded; Treasure Island is flat, with trimmed corners and a causeway between.
+        soften(points([
+            (582, 138), (589, 130), (606, 126), (614, 131), (621, 160), (617, 169), (611, 172), (612, 179),
+            (621, 185), (623, 197), (613, 208), (599, 207), (590, 198), (592, 186), (603, 179), (602, 174),
+            (594, 173), (588, 167),
+        ]), radius: 9, closed: true),
         // Angel Island and Alameda.
         soften(points([
             (318, -52), (342, -66), (364, -56), (380, -36), (370, -14), (346, -8),
@@ -285,29 +320,11 @@ extension Schematic {
         }
     }
 
-    /// Around Castro station, best first.
-    static let castroFlagSpots = points([(290, 456), (250, 446), (292, 474), (250, 462), (246, 410), (236, 446)])
-
-    static let neighborhoods = [
-        MapLabel(name: "MARINA", point: point(344, 132)),
-        MapLabel(name: "RICHMOND", point: point(112, 292)),
-        MapLabel(name: "PRESIDIO", point: point(188, 160)),
-        MapLabel(name: "GOLDEN GATE PARK", point: point(104, 369)),
-        MapLabel(name: "PACIFIC HEIGHTS", point: point(214, 236)),
-        MapLabel(name: "NOB HILL", point: point(408, 190)),
-        MapLabel(name: "SUNSET", point: point(112, 478)),
-        MapLabel(name: "SOMA", point: point(464, 368)),
-        MapLabel(name: "MISSION", point: point(460, 432)),
-        MapLabel(name: "POTRERO HILL", point: point(503, 486)),
-        MapLabel(name: "BAYVIEW", point: point(550, 535)),
-    ]
-
     /// A few sights in each part of the city. One gives way where it would crowd a line or a stop.
     static let landmarks = [
         MapLabel(name: "Alcatraz", point: point(442, 54)),
-        MapLabel(name: "Palace of\nFine Arts", point: point(281, 146), icon: "building.columns.fill"),
-        MapLabel(name: "Coit Tower", point: point(430, 130), icon: "binoculars.fill"),
-        MapLabel(name: "Ferry Building", point: point(552, 196), icon: "ferry.fill"),
+        MapLabel(name: "Treasure Island", point: point(601, 144), icon: "sailboat.fill"),
+        MapLabel(name: "Ferry Building", point: point(574, 184), icon: "ferry.fill"),
         MapLabel(name: "Oracle Park", point: point(574, 330), icon: "baseball.fill"),
         MapLabel(name: "Sutro Baths", point: point(58, 230), icon: "water.waves"),
         MapLabel(name: "Conservatory\nof Flowers", point: point(184, 362), icon: "camera.macro"),
@@ -315,7 +332,6 @@ extension Schematic {
         // The east side.
         MapLabel(name: "Vermont St", point: point(478, 518),
                  icon: "point.bottomleft.forward.to.point.topright.scurvepath.fill"),
-        MapLabel(name: "Pier 70", point: point(573, 485), icon: "hammer.fill"),
         MapLabel(name: "Bernal Hill", point: point(429, 559), icon: "dog.fill"),
         MapLabel(name: "Heron’s Head", point: point(586, 553), icon: "bird.fill"),
         MapLabel(name: "McLaren Park", point: point(405, 642), icon: "music.note"),
@@ -323,12 +339,11 @@ extension Schematic {
         MapLabel(name: "Cow Palace", point: point(398, 692), icon: "ticket.fill"),
         // The middle and the west.
         MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
-        MapLabel(name: "Lombard St", point: point(376, 150), icon: "car.fill"),
         MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
         MapLabel(name: "Windmills", point: point(52, 340), icon: "fan.fill"),
         MapLabel(name: "Moraga Steps", point: point(166, 494), icon: "stairs"),
         MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),
-        MapLabel(name: "Fort Funston", point: point(56, 690), icon: "paperplane.fill"),
+        MapLabel(name: "Fort Funston", point: point(52, 718), icon: "paperplane.fill"),
     ]
 
     // A monotone base grid gives the overall shape; nearby surveyed
@@ -388,8 +403,8 @@ extension Schematic {
             (37.78430, -122.40782, 455, 255),
             (37.77924, -122.41422, 430, 280),
             (37.77523, -122.41934, 392, 314),
-            (37.78440, -122.43281, 310, 265),
-            (37.78337, -122.43941, 269, 272),
+            (37.78440, -122.43281, 310, 250),
+            (37.78337, -122.43941, 269, 250),
             (37.77133, -122.43698, 269, 330),
             (37.76733, -122.42932, 350, 360),
             (37.76268, -122.43529, 285, 425),
@@ -401,7 +416,7 @@ extension Schematic {
             (37.76223, -122.46669, 180, 428),
             (37.74817, -122.45919, 225, 485),
             (37.74139, -122.46553, 190, 520),
-            (37.74311, -122.47544, 138, 534),
+            (37.74311, -122.47544, 120, 534),
             (37.73699, -122.50541, 50, 590),
             (37.74101, -122.42267, 345, 580),
             (37.73409, -122.39093, 520, 560),
@@ -410,6 +425,48 @@ extension Schematic {
             (37.72134, -122.47518, 120, 638),
             (37.70626, -122.46892, 266, 694),
             (37.70897, -122.40511, 470, 682),
+            // Where streets of the `Grid` cross.
+            (37.78013, -122.48463, 102, 250),
+            (37.78058, -122.47233, 152, 250),
+            (37.78124, -122.45883, 215, 250),
+            (37.77902, -122.50941, 50, 250),
+            (37.78382, -122.48502, 102, 227),
+            (37.78434, -122.47275, 152, 227),
+            (37.78565, -122.45917, 215, 227),
+            (37.78805, -122.44062, 269, 227),
+            (37.77259, -122.48422, 102, 330),
+            (37.77320, -122.47184, 152, 330),
+            (37.77433, -122.45819, 215, 330),
+            (37.77630, -122.48446, 102, 290),
+            (37.77685, -122.47213, 152, 290),
+            (37.77727, -122.45875, 215, 290),
+            (37.76544, -122.47744, 120, 398),
+            (37.74224, -122.49445, 95, 534),
+            (37.75344, -122.49520, 95, 480),
+            (37.74851, -122.47602, 120, 508),
+            (37.75412, -122.47645, 120, 480),
+            (37.73464, -122.47502, 120, 584),
+            (37.74783, -122.49489, 95, 508),
+            (37.74737, -122.50496, 50, 508),
+            (37.79854, -122.42406, 380, 180),
+            (37.78759, -122.42170, 380, 238),
+            (37.80492, -122.42532, 380, 125),
+            (37.75308, -122.40639, 460, 520),
+            (37.76577, -122.40760, 460, 462),
+            (37.75254, -122.41412, 432, 520),
+            (37.78979, -122.40410, 448, 238),
+            (37.73965, -122.40704, 470, 580),
+            (37.76087, -122.43500, 269, 476),
+            (37.76065, -122.38863, 545, 494),
+            (37.77023, -122.44537, 247, 300),
+            (37.76925, -122.45296, 229, 300),
+            (37.77496, -122.43787, 269, 275),
+            (37.77584, -122.43120, 310, 275),
+            (37.79717, -122.43553, 310, 180),
+            (37.79920, -122.41906, 401, 180),
+            (37.79101, -122.41752, 401, 227),
+            (37.76199, -122.40240, 484, 476),
+            (37.79380, -122.40955, 424, 216),
         ]
         return references.map { lat, lon, x, y in
             let origin = baseProjection(lat: lat, lon: lon)

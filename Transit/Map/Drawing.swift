@@ -54,6 +54,8 @@ struct Drawing {
         let style: Style
         let scale: CGFloat
         fileprivate let shared: (corridors: [SharedCorridor], branches: [String: [[CGPoint]]])
+        /// Lines without a shared trunk, running side by side where they share a street.
+        fileprivate let stripes: [String: [Stripe]]
         fileprivate let stations: [Station]
         /// Measuring text needs a graphics context, so the first tile to draw fills this in.
         fileprivate let marks = Mutex<[Mark]?>(nil)
@@ -67,6 +69,8 @@ struct Drawing {
             self.style = style
             self.scale = Detail.layoutScale(scale)
             shared = SharedCorridor.layout(on: style.tracks)
+            let trunked = Set(shared.corridors.flatMap(\.routeIDs))
+            stripes = style.selected == nil ? Drawing.stripes(on: style.tracks.filter { !trunked.contains($0.line.id) }) : [:]
             let focus = style.tracks.first { $0.line.id == style.selected }
             let loud = focus.map { [$0] } ?? style.tracks.filter { !style.quiet.contains($0.line.id) }
             stations = Drawing.stations(on: loud).flatMap(Drawing.separated)
@@ -119,8 +123,15 @@ struct Drawing {
                         under.stroke(path(corridor.points), with: .color(dark ? rgb(0x9BAEB4) : rgb(0x596D76)), style: style)
                     }
                     for track in tracks where hushed.contains(track.line.id) {
+                        let color = GraphicsContext.Shading.color(routeColor(track.line, in: under, dark: dark))
+                        if let stripes = plan.stripes[track.line.id] {
+                            for stripe in stripes {
+                                under.stroke(stripe.path, with: color, style: StrokeStyle(lineWidth: stripe.width * 0.8, lineCap: .round, lineJoin: .round))
+                            }
+                            continue
+                        }
                         for points in shared.branches[track.line.id] ?? [track.points] {
-                            under.stroke(path(points), with: .color(routeColor(track.line, in: under, dark: dark)), style: style)
+                            under.stroke(path(points), with: color, style: style)
                         }
                     }
                 }
@@ -135,6 +146,16 @@ struct Drawing {
             // Buses sit above the rail bundle so a chosen route stays traceable through junctions.
             let drawOrder = loud.filter { $0.line.mode != "bus" } + loud.filter { $0.line.mode == "bus" }
             for track in drawOrder where track.line.id != focus?.line.id {
+                if let stripes = plan.stripes[track.line.id] {
+                    let color = GraphicsContext.Shading.color(routeColor(track.line, in: layer, dark: dark))
+                    for stripe in stripes where stripe.leads {
+                        layer.stroke(stripe.center, with: .color(ink.land), style: StrokeStyle(lineWidth: stripe.total + 2, lineCap: .round, lineJoin: .round))
+                    }
+                    for stripe in stripes {
+                        layer.stroke(stripe.path, with: color, style: StrokeStyle(lineWidth: stripe.width, lineCap: .round, lineJoin: .round))
+                    }
+                    continue
+                }
                 for points in shared.branches[track.line.id] ?? [track.points] {
                     drawLine(path(points), color: routeColor(track.line, in: layer, dark: dark), in: layer, ink: ink)
                 }
@@ -228,30 +249,6 @@ struct Drawing {
         // A place is named once: a station's name stands in for the district or sight.
         if focus == nil {
             captions += geographicCaptions(named: named, detail: detail, unit: unit, ink: ink)
-            // The wider bay is empty enough to name at any zoom.
-            for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks {
-                var symbol = CGSize.zero
-                if let icon = landmark.icon {
-                    // Symbols differ in width, so the name keeps its distance from the actual shape.
-                    symbol = context.resolve(symbolText(icon, size: 10 * unit, color: ink.geographic))
-                        .measure(in: CGSize(width: 100, height: 100))
-                    symbol.height = 10 * unit
-                    let area = CGRect(x: landmark.point.x - symbol.width / 2, y: landmark.point.y - symbol.height / 2,
-                                      width: symbol.width, height: symbol.height)
-                    guard !terrain.intersects(area), !reserved.intersects(area) else { continue }
-                    marks.append(.init(bounds: area.insetBy(dx: -2, dy: -2)) {
-                        drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.sight(icon), in: $0)
-                    })
-                    reserved.insert(area)
-                }
-                guard !named.contains(landmark.name.lowercased()) else { continue }
-                captions.append(Caption(
-                    text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
-                    point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
-                    alignments: landmark.icon == nil ? [.center, .south, .north] : [.south, .east, .west, .north],
-                    anchorSize: symbol
-                ))
-            }
         }
 
         var signs: [(icon: String, sign: CGRect, point: CGPoint)] = []
@@ -279,6 +276,56 @@ struct Drawing {
                     text: captionText(place.name, size: 10.5 * unit, weight: .bold, color: ink.type),
                     point: point, priority: 130, gap: 11 * unit, alignments: Caption.Alignment.allCases,
                     pill: ink.land, margin: CGSize(width: 3.5 * unit, height: 1.4 * unit)
+                ))
+            }
+        }
+
+        // Sights keep their distance, so more of them appear as the map grows.
+        var emblems: [CGPoint] = []
+        func hasRoom(_ spot: CGPoint) -> Bool { emblems.allSatisfy { distance($0, spot) >= 56 * unit } }
+        // Each neighborhood's emblem, with its name under it.
+        for area in focus != nil || detail == .overview ? [] : Schematic.neighborhoods {
+            let size = CGSize(width: Emblem.size.width * unit, height: Emblem.size.height * unit)
+            func box(_ spot: CGPoint) -> CGRect { CGRect(x: spot.x - size.width / 2, y: spot.y - size.height / 2, width: size.width, height: size.height) }
+            let spot = area.spots.first { hasRoom($0) && !terrain.intersects(box($0)) && !reserved.intersects(box($0)) }
+            if let spot {
+                emblems.append(spot)
+                reserved.insert(box(spot))
+                marks.append(.init(bounds: box(spot).insetBy(dx: -2 * unit, dy: -2 * unit)) { context in
+                    var soft = context
+                    soft.opacity *= 0.85
+                    area.emblem.draw(at: spot, unit: unit, edge: ink.geographic, in: soft)
+                })
+            }
+            if !named.contains(area.name.lowercased()), spot != nil || area.spots.contains(where: hasRoom) {
+                captions.append(district(area.name, at: spot ?? area.spots[0], color: ink.geographic, unit: unit, under: spot == nil ? .zero : size))
+            }
+        }
+
+        if focus == nil {
+            // The wider bay is empty enough to name at any zoom.
+            for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks {
+                var symbol = CGSize.zero
+                if let icon = landmark.icon {
+                    // Symbols differ in width, so the name keeps its distance from the actual shape.
+                    symbol = context.resolve(symbolText(icon, size: 10 * unit, color: ink.geographic))
+                        .measure(in: CGSize(width: 100, height: 100))
+                    symbol.height = 10 * unit
+                    let area = CGRect(x: landmark.point.x - symbol.width / 2, y: landmark.point.y - symbol.height / 2,
+                                      width: symbol.width, height: symbol.height)
+                    guard hasRoom(landmark.point), !terrain.intersects(area), !reserved.intersects(area) else { continue }
+                    emblems.append(landmark.point)
+                    marks.append(.init(bounds: area.insetBy(dx: -2, dy: -2)) {
+                        drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.sight(icon), in: $0)
+                    })
+                    reserved.insert(area)
+                }
+                guard !named.contains(landmark.name.lowercased()) else { continue }
+                captions.append(Caption(
+                    text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
+                    point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
+                    alignments: landmark.icon == nil ? [.center, .south, .north] : [.south, .east, .west, .north],
+                    anchorSize: symbol
                 ))
             }
         }
@@ -438,7 +485,7 @@ struct Drawing {
         }
     }
 
-    /// One small, static nod to a few neighbourhoods.
+    /// The painted ladies.
     private static func layoutTouches(
         _ marks: inout [Plan.Mark], _ reserved: inout Obstacles, terrain: Obstacles, unit: CGFloat, ink: Ink
     ) {
@@ -453,27 +500,7 @@ struct Drawing {
             })
             return true
         }
-        let symbols: [(String, CGFloat, CGFloat, UInt32)] = [
-            ("cloud.fog.fill", 112, 458, 0x8A9EAA), // Sunset fog
-            ("sun.max.fill", 363, 502, 0xD9A23B), // Dolores Park
-            ("paintpalette.fill", 460, 417, 0xC9705B), // Mission murals
-        ]
-        for (name, x, y, color) in symbols {
-            _ = add(at: point(x, y), 12 * unit, 11 * unit) { drawSymbol(name, at: point(x, y), size: 10 * unit, color: rgb(color), in: $0) }
-        }
-        // The Castro's rainbow flag.
-        // It tries every side of Castro station, as nothing else says "Castro" as well.
-        for flag in Schematic.castroFlagSpots where add(at: flag, 17 * unit, 15 * unit, draw: { context in
-            let colors: [UInt32] = [0xD9685F, 0xE39B55, 0xE5C95C, 0x72A968, 0x5C8FC4, 0x8B73B5]
-            let left = flag.x - 6 * unit, top = flag.y - 6 * unit
-            for (index, color) in colors.enumerated() {
-                context.fill(Path(CGRect(x: left, y: top + CGFloat(index) * 1.5 * unit, width: 13 * unit, height: 1.6 * unit)),
-                             with: .color(rgb(color)))
-            }
-            context.stroke(path([point(left, top), point(left, top + 13.5 * unit)]), with: .color(ink.geographic),
-                           style: StrokeStyle(lineWidth: 1.7 * unit, lineCap: .round))
-        }) { break }
-        // Three painted Victorians at Alamo Square.
+        // Three Victorians at Alamo Square.
         let houses = point(289.5, 283)
         _ = add(at: houses, 25 * unit, 13 * unit) { context in
             for (index, color) in ([0xC98B84, 0x8FAE9C, 0xD3B171] as [UInt32]).enumerated() {
@@ -554,7 +581,7 @@ struct Drawing {
         func sight(_ icon: String?) -> Color {
             switch icon {
             case "airplane", "sailboat.fill", "surfboard.fill", "water.waves", "ferry.fill", "wind", "beach.umbrella.fill", "paperplane.fill": dark ? rgb(0x7DB4DE) : rgb(0x3D7FB0)
-            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "car.fill", "stairs", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "stairs", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
             default: dark ? rgb(0x86BF8C) : rgb(0x4C8A52)
             }
         }
@@ -891,6 +918,68 @@ struct Drawing {
         return samples
     }
 
+    /// A stretch of a line that shares its street, moved to its own side of it.
+    fileprivate struct Stripe {
+        let path: Path
+        let center: Path
+        let width: CGFloat
+        /// All the lines on this street together.
+        let total: CGFloat
+        /// The first of them to be drawn clears the way for the rest.
+        let leads: Bool
+    }
+
+    /// Only lines that share a street with another are in the result.
+    private static func stripes(on tracks: [Track]) -> [String: [Stripe]] {
+        let samples = tracks.map { sample($0.points, pitch: 2) }
+        let ranked = tracks.indices.filter { tracks[$0].line.mode != "bus" } + tracks.indices.filter { tracks[$0].line.mode == "bus" }
+        // Where every line passes, to the nearest couple of points.
+        struct Cell: Hashable { let x: Int, y: Int }
+        var cells: [Cell: [(track: Int, sample: Sample)]] = [:]
+        for (index, list) in samples.enumerated() {
+            for sample in list { cells[Cell(x: Int(floor(sample.point.x / 3)), y: Int(floor(sample.point.y / 3))), default: []].append((index, sample)) }
+        }
+        var result: [String: [Stripe]] = [:]
+        for (index, list) in samples.enumerated() {
+            // Who else is here, and which way the first of them is going.
+            let company = list.map { here -> (lines: [Int], direction: CGVector) in
+                let x = Int(floor(here.point.x / 3)), y = Int(floor(here.point.y / 3))
+                var found = [index: here.direction]
+                for column in (x - 1)...(x + 1) {
+                    for row in (y - 1)...(y + 1) {
+                        for other in cells[Cell(x: column, y: row)] ?? [] where found[other.track] == nil {
+                            let along = other.sample.direction.dx * here.direction.dx + other.sample.direction.dy * here.direction.dy
+                            let dx = other.sample.point.x - here.point.x, dy = other.sample.point.y - here.point.y
+                            let aside = abs(dx * here.direction.dy - dy * here.direction.dx)
+                            if abs(along) > 0.98, aside < 0.5 { found[other.track] = along > 0 ? here.direction : CGVector(dx: -here.direction.dx, dy: -here.direction.dy) }
+                        }
+                    }
+                }
+                let lines = found.keys.sorted()
+                return (lines, found[lines[0]]!)
+            }
+            guard company.contains(where: { $0.lines.count > 1 }) else { continue }
+            var stretches: [Stripe] = []
+            var start = 0
+            while start < list.count - 1 {
+                var end = start + 1
+                while end < list.count - 1, company[end].lines == company[start].lines { end += 1 }
+                let lines = company[start].lines, count = CGFloat(lines.count)
+                let total = lines.count == 1 ? 4.4 : min(3.2 * count, 9.6), width = total / count
+                let place = (CGFloat(lines.firstIndex(of: index)!) - (count - 1) / 2) * width
+                let moved = (start...end).map { step -> CGPoint in
+                    let way = company[min(step, end - 1)].direction
+                    return offset(list[step].point, -way.dy * place, way.dx * place)
+                }
+                stretches.append(Stripe(path: path(moved), center: path(list[start...end].map(\.point)), width: width, total: total,
+                                        leads: ranked.first(where: lines.contains) == index))
+                start = end
+            }
+            result[tracks[index].line.id] = stretches
+        }
+        return result
+    }
+
     /// One badge per route, on the stretch farthest from other routes (termini win ties).
     private static func routeCaptions(
         index: Int, track: Track, samples: [[Sample]], branchSamples: [Sample]?, color: Color,
@@ -952,18 +1041,20 @@ struct Drawing {
 
     /// Neighbourhoods, parks and water share one quiet style.
     private static func geographicCaptions(named: Set<String>, detail: Detail, unit: CGFloat, ink: Ink) -> [Caption] {
-        func district(_ name: String, at point: CGPoint, color: Color) -> Caption {
-            let text = Text(verbatim: name.uppercased())
-                .font(.system(size: 8 * unit, weight: .semibold))
-                .tracking(0.7 * unit)
-                .foregroundColor(color)
-            return Caption(text: text, point: point, priority: 57, gap: 1.5 * unit, alignments: [.center, .north, .south])
-        }
-        let labels = Schematic.neighborhoods.filter {
-            !named.contains($0.name.lowercased()) && (detail != .overview || Detail.anchorDistricts.contains($0.name))
-        }
-        return (labels + Schematic.regionalNames).map { district($0.name, at: $0.point, color: ink.geographic) }
-            + [district("San Francisco Bay", at: CGPoint(x: 540, y: 50), color: ink.maritime)]
+        let regions = Schematic.regionalNames.map { district($0.name, at: $0.point, color: ink.geographic, unit: unit) }
+        let bay = district("San Francisco Bay", at: CGPoint(x: 540, y: 50), color: ink.maritime, unit: unit)
+        // From afar there's only room for a few names.
+        let anchors = detail != .overview ? [] : Schematic.neighborhoods.filter { Detail.anchorDistricts.contains($0.name) && !named.contains($0.name.lowercased()) }
+        return regions + [bay] + anchors.map { district($0.name, at: $0.spots[0], color: ink.geographic, unit: unit) }
+    }
+
+    private static func district(_ name: String, at point: CGPoint, color: Color, unit: CGFloat, under emblem: CGSize = .zero) -> Caption {
+        let text = Text(verbatim: name.uppercased())
+            .font(.system(size: 8 * unit, weight: .semibold))
+            .tracking(0.7 * unit)
+            .foregroundColor(color)
+        return Caption(text: text, point: point, priority: 57, gap: 1.5 * unit,
+                       alignments: emblem == .zero ? [.center, .north, .south] : [.south, .north, .east, .west], anchorSize: emblem)
     }
 
     private static func drawSymbol(

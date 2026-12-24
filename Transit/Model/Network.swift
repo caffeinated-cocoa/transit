@@ -41,7 +41,7 @@ struct Stop: Codable, Identifiable, Sendable {
     let lon: Double
 }
 
-struct Place: Codable, Identifiable, Sendable {
+struct Place: Codable, Hashable, Identifiable, Sendable {
     var id = UUID()
     var name: String
     var icon: String

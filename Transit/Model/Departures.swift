@@ -5,6 +5,17 @@ enum Departures {
     struct Departure: Equatable {
         let line: String
         let time: Date
+        /// Where a BART train or Caltrain ends up, as each one differs.
+        var destination = ""
+    }
+
+    /// The next departures to one place.
+    struct Branch: Identifiable {
+        /// Set where lines that share a platform part ways.
+        var line: String?
+        let destination: String
+        let departures: [Departure]
+        var id: String { "\(line ?? "") \(destination)" }
     }
 
     /// One line at its closest stop, or the Metro lines that share a platform.
@@ -13,7 +24,6 @@ enum Departures {
         let stop: String
         let metres: Double
         let inbound: [Departure]
-        /// For a shared platform, the next train of each line, since they part ways.
         let outbound: [Departure]
         var id: String { lines.map(\.id).joined(separator: "+") }
         /// The line of the next departure either way.
@@ -48,9 +58,10 @@ enum Departures {
                 // Nobody boards at a final stop, but trains continue past the map.
                 guard let (stop, distance) = line.patterns[direction].stops.dropLast(rail ? 0 : 1)
                     .map({ ($0, metres(lat, lon, $0)) }).min(by: { $0.1 < $1.1 }), distance <= radius else { return nil }
-                let times = rail ? times(line: line, direction: direction, stop: stop, runs: runs, now: now)
+                let times = rail ? departures(line: line, direction: direction, stop: stop, runs: runs, now: now)
                     : times(line: line, direction: direction, stop: stop, observations: observations, now: now)
-                return Side(stop: stop, metres: distance, times: times.map { Departure(line: line.id, time: $0) })
+                        .map { Departure(line: line.id, time: $0) }
+                return Side(stop: stop, metres: distance, times: times)
             }
             let inbound = line.inboundPattern
             let service = Service(line: line, inbound: side(inbound), outbound: side(1 - inbound))
@@ -65,9 +76,9 @@ enum Departures {
             let group = group.sorted { $0.line.id < $1.line.id }
             let closest = group.map(\.closest).min { $0.metres < $1.metres }!
             let inbound = group.flatMap { $0.inbound?.times ?? [] }
-            let outbound = group.flatMap { ($0.outbound?.times ?? []).prefix(group.count > 1 ? 1 : 2) }
+            let outbound = group.flatMap { $0.outbound?.times ?? [] }
             return Row(lines: group.map(\.line), stop: displayName(closest.stop.name), metres: closest.metres,
-                       inbound: Array(inbound.sorted { $0.time < $1.time }.prefix(2)),
+                       inbound: inbound.sorted { $0.time < $1.time },
                        outbound: outbound.sorted { $0.time < $1.time })
         }
         return roughlyByDistance(rows)
@@ -104,11 +115,12 @@ enum Departures {
         return Array(byVehicle.values.sorted().prefix(4))
     }
 
-    static func times(line: Line, direction: Int, stop: Stop, runs: [TrainRun], now: Date) -> [Date] {
+    private static func departures(line: Line, direction: Int, stop: Stop, runs: [TrainRun], now: Date) -> [Departure] {
         let service = line.mode == "bart" ? "BART" : "CT"
-        return Array(runs.filter { $0.line == service && $0.directionIndex == direction }
-            .compactMap { run in run.calls.first { $0.station == stop.station && $0.departure > now }?.departure }
-            .sorted().prefix(4))
+        return runs.filter { $0.line == service && $0.directionIndex == direction }.compactMap { run in
+            run.calls.first { $0.station == stop.station && $0.departure > now }
+                .map { Departure(line: line.id, time: $0.departure, destination: run.destination) }
+        }
     }
 
     static func displayName(_ name: String) -> String {

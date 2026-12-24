@@ -9,7 +9,7 @@ struct MapTests {
     private static var notes = Set<String>()
     private static var warnings = Set<String>()
     // Hand-drawn routes; BART is also curated. Other routes follow their GTFS shapes.
-    private static let curated: Set<String> = ["14", "14R", "22", "24", "49", "F", "J", "K", "L", "M", "N", "T", "CT"]
+    private static let curated = Set(Schematic.drawn.keys)
     private static let metro = ["J", "K", "L", "M", "N"]
 
     private static func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
@@ -52,6 +52,7 @@ struct MapTests {
         checkSharedCorridors(lines)
         checkSpacing(lines)
         checkProjection()
+        checkStreets()
         print("\(checks) checks, \(failures.count) failures")
         // The same defect usually recurs in many selections; list it once.
         var seen = Set<String>()
@@ -192,6 +193,17 @@ struct MapTests {
                 let next = Schematic.project(lat: lat, lon: lon).y
                 expect(next < previous, "[projection] y is not monotone at \(lat), \(lon)")
                 previous = next
+            }
+        }
+    }
+
+    // A street that stops for no reason looks unfinished.
+    private static func checkStreets() {
+        for (index, street) in Schematic.streets.enumerated() {
+            for end in [street.points.first!, street.points.last!] {
+                let others = Schematic.streets.enumerated().filter { $0.offset != index }.map(\.element.points) + [Schematic.coast]
+                let gap = others.map { nearestPoint(to: end, on: $0).distance }.min()!
+                expect(gap < 5, "[streets] \(street.name) ends \(fmt(gap)) pt from anything at (\(fmt(end.x)), \(fmt(end.y)))")
             }
         }
     }

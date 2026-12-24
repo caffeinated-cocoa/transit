@@ -17,7 +17,7 @@ struct TransitApp: App {
         WindowGroup {
             Group {
                 if model.lines.isEmpty {
-                    ContentUnavailableView("Couldn’t load the map", systemImage: "map")
+                    ContentUnavailableView("Map Not Available", systemImage: "map")
                 } else if model.needsWelcome {
                     Welcome(model: model, locator: locator)
                 } else if model.selection.isEmpty {
@@ -32,7 +32,8 @@ struct TransitApp: App {
                     Dashboard(model: model, locator: locator)
                 }
             }
-            .preferredColorScheme(model.previewScheme)
+            // Setup is always light, through choosing lines.
+            .preferredColorScheme(model.needsWelcome || model.selection.isEmpty ? .light : model.previewScheme)
             .onChange(of: phase, initial: true) {
                 if phase == .active { locator.resume() }
                 if phase == .background { locator.pause() }
