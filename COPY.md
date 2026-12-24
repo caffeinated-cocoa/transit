@@ -18,14 +18,14 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 ## Map
 
 - Lines · Nearby · Reset map view
-- [line name] / To [destination] / Direction unavailable
-- Demo · Updating · Live · Offline · Map only
+- [line name] / To [destination] / [count] × To [destination] / Direction unavailable
+- Demo · Updating · Live · Partly live · Offline
 - Transit data · OK
-- These vehicles are simulated. Add a 511 key in Xcode to see live Muni service.
-- Live 511 vehicle positions. Last updated [time]. BART and Caltrain are shown as static routes.
-- BART and Caltrain are shown without live positions.
-- Live vehicle data is unavailable. Could not refresh right now.
-- Live vehicle data is unavailable. 511’s hourly limit was reached. We’ll retry automatically.
+- These vehicles are simulated. Add a 511 key in Xcode to see live service.
+- Muni positions come from 511.
+- BART and Caltrain positions are estimated from station times.
+- [Muni / BART / Caltrain]: Could not refresh right now.
+- [Muni / Caltrain]: 511’s hourly limit was reached. We’ll retry automatically.
 - Couldn’t load the map
 
 ### Map landmarks
@@ -45,11 +45,15 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 
 ## Location and arrivals
 
-- Nearby · Use my location · Clear location · Your location
+- Nearby · My location · [place name] · Use my location · Refresh location · Clear location
+- Downtown · Other ways · Southbound
+- Walk times are rough straight-line estimates.
+- ~[minutes] min (spoken: About [minutes] minute walk)
+- Leave now · Leave in [minutes] min · Tight to catch · No live times · Demo · no live times
 - Show where you are on the map and find nearby stops.
 - iOS permission: Show where you are on your map and find nearby stops.
 - Getting your location… / Finding you…
 - Location access is off. Allow it in Settings, then try again.
 - Couldn’t get a San Francisco location. Try again.
-- No nearby stops / There are no mapped stops close to you.
-- Due · [minutes] min · No arrival times available
+- Departs in [minutes, …] min · <1
+- No nearby stops / None of your lines stop nearby this way.

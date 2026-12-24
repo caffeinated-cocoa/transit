@@ -1,23 +1,26 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
-	objectVersion = 77;
+	classes = {
+	};
+	objectVersion = 71;
 	objects = {
 
+/* Begin PBXFileReference section */
+		A10000000000000000000006 /* Transit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Transit.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000010 /* Transit.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Transit.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		A10000000000000000000001 /* Transit */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Transit;
-			sourceTree = "<group>";
-		};
+		A10000000000000000000001 /* Transit */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Transit; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -34,10 +37,10 @@
 		};
 		A10000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
-			name = Products;
 			children = (
 				A10000000000000000000006 /* Transit.app */,
 			);
+			name = Products;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000005 /* Config */ = {
@@ -59,8 +62,10 @@
 				A10000000000000000000002 /* Frameworks */,
 				A1000000000000000000000A /* Resources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000001 /* Transit */,
 			);
@@ -105,7 +110,8 @@
 		A1000000000000000000000A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -114,7 +120,8 @@
 		A10000000000000000000009 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -185,9 +192,9 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.TransitSF;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
 		};
@@ -202,23 +209,9 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.TransitSF;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-			};
-			name = Release;
-		};
-		A10000000000000000000012 /* Project Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				SDKROOT = iphoneos;
-			};
-			name = Debug;
-		};
-		A10000000000000000000013 /* Project Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
 		};
@@ -244,12 +237,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
-/* Begin PBXFileReference section */
-		A10000000000000000000006 /* Transit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Transit.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		A10000000000000000000010 /* Transit.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Transit.xcconfig; sourceTree = "<group>"; };
-/* End PBXFileReference section */
-
 	};
 	rootObject = A1000000000000000000000B /* Project object */;
 }

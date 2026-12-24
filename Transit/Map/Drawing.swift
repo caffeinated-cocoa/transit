@@ -3,7 +3,7 @@ import SwiftUI
 struct Drawing {
     static func base(
         _ context: inout GraphicsContext, tracks: [Track], places: [Place],
-        location: CGPoint?, scale: CGFloat, dark: Bool
+        location: CGPoint?, scale: CGFloat, dark: Bool, covered: [CGRect] = []
     ) {
         let ink = Ink(dark: dark)
         let unit = fontScale(scale)
@@ -25,6 +25,8 @@ struct Drawing {
 
         var terrain = Obstacles()
         var reserved = Obstacles()
+        // Keep names and icons out from under the controls.
+        covered.forEach { reserved.insert($0) }
         let stations = stations(on: tracks)
         var captions = geographicCaptions(stations: stations, unit: unit, scale: scale, ink: ink)
 
@@ -45,7 +47,10 @@ struct Drawing {
         }
         captions += nearbyLandmarkCaptions(samples: samples, stations: stations, unit: unit, scale: scale, ink: ink)
 
+        // Imported bus routes stop every block or two; their dots appear on zooming in.
+        let dense = Set(tracks.filter { $0.stops.count > 16 }.map(\.line.id))
         for station in stations {
+            if scale < 1.22, station.isLocal, station.members.allSatisfy({ dense.contains($0.line) }) { continue }
             let footprint = drawStation(station, in: context, ink: ink)
             reserved.insert(footprint.insetBy(dx: -0.7, dy: -0.7))
             if let caption = stationCaption(station, footprint: footprint, unit: unit, scale: scale, ink: ink) {
@@ -57,10 +62,7 @@ struct Drawing {
             guard scale >= 0.64, !terrain.intersects(circle(landmark.point, diameter: 10 * unit)),
                   !reserved.intersects(circle(landmark.point, diameter: 10 * unit))
             else { continue }
-            if landmark.name == "Golden Gate" {
-                drawBridge(at: landmark.point, unit: unit, in: context, ink: ink)
-                reserved.insert(circle(landmark.point, diameter: 14 * unit))
-            } else if let icon = landmark.icon {
+            if let icon = landmark.icon {
                 drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.landmark, in: context)
                 reserved.insert(circle(landmark.point, diameter: 12 * unit))
             }
@@ -105,23 +107,6 @@ struct Drawing {
         }
     }
 
-    static func vehicles(_ context: inout GraphicsContext, markers: [Marker], scale: CGFloat, dark: Bool) {
-        let unit = fontScale(scale)
-        let visible = visibleRect(context).insetBy(dx: -14 * unit, dy: -14 * unit)
-        let time = Date.timeIntervalSinceReferenceDate
-        var colors: [String: Color] = [:]
-        for marker in markers where visible.contains(marker.point) {
-            let color = colors[marker.line.id] ?? routeColor(marker.line, in: context, dark: dark)
-            colors[marker.line.id] = color
-            var body = context
-            body.translateBy(x: marker.point.x, y: marker.point.y)
-            body.rotate(by: .radians(Double(marker.angle)))
-            body.scaleBy(x: unit, y: unit)
-            let phase = time * 4 + Double(marker.point.x + marker.point.y) * 0.038
-            drawVehicle(in: body, mode: marker.line.mode, color: color, light: 0.82 + 0.18 * sin(phase))
-        }
-    }
-
     private struct Ink {
         let dark: Bool
 
@@ -134,7 +119,6 @@ struct Drawing {
         var geographic: Color { dark ? rgb(0xA4AF9F) : rgb(0x657665) }
         var landmark: Color { dark ? rgb(0xB1B4A6) : rgb(0x6E786D) }
         var maritime: Color { dark ? rgb(0x83ADB6) : rgb(0x557983) }
-        var bridge: Color { dark ? rgb(0xE99782) : rgb(0xAE5B45) }
         var stop: Color { dark ? rgb(0xE7EDE7) : rgb(0xFFFEF9) }
         var rim: Color { rgb(0x202B2C) }
         var type: Color { dark ? rgb(0xF0F1E9) : rgb(0x22302E) }
@@ -231,7 +215,7 @@ struct Drawing {
         }
     }
 
-    private static func rgb(_ hex: UInt32) -> Color {
+    static func rgb(_ hex: UInt32) -> Color {
         Color(
             red: Double((hex >> 16) & 255) / 255,
             green: Double((hex >> 8) & 255) / 255,
@@ -247,14 +231,14 @@ struct Drawing {
         }
     }
 
-    private static func circle(_ point: CGPoint, diameter: CGFloat) -> CGRect {
+    static func circle(_ point: CGPoint, diameter: CGFloat) -> CGRect {
         CGRect(
             x: point.x - diameter / 2, y: point.y - diameter / 2,
             width: diameter, height: diameter
         )
     }
 
-    private static func rounded(_ rect: CGRect, radius: CGFloat) -> Path {
+    static func rounded(_ rect: CGRect, radius: CGFloat) -> Path {
         Path(roundedRect: rect, cornerRadius: radius)
     }
 
@@ -266,8 +250,8 @@ struct Drawing {
         hypot(b.x - a.x, b.y - a.y)
     }
 
-    private static func routeColor(_ line: Line, in context: GraphicsContext, dark: Bool) -> Color {
-        let baseColor = line.mode == "bart" ? rgb(0x008DAD) : line.color
+    static func routeColor(_ line: Line, in context: GraphicsContext, dark: Bool) -> Color {
+        let baseColor = line.serviceColor
         guard dark else { return baseColor }
         let color = baseColor.resolve(in: context.environment)
         return Color(
@@ -399,7 +383,7 @@ struct Drawing {
                 station.name, size: (major ? 11.2 : station.isLocal ? 9.15 : 10.2) * unit,
                 weight: major ? .bold : .medium, color: major ? ink.type : ink.minorType
             ),
-            point: station.center, priority: priority, gap: 2.8 * unit, alignments: alignments,
+            point: station.center, priority: priority, gap: (station.isTerminal ? 5.5 : 2.8) * unit, alignments: alignments,
             anchorSize: CGSize(width: halfWidth * 2, height: halfHeight * 2),
             alternates: station.isTerminal
                 ? [10, 20].map { Spot(point: station.center, alignments: alignments, gap: CGFloat($0) * unit) }
@@ -560,25 +544,6 @@ struct Drawing {
         context.draw(context.resolve(symbol), at: point)
     }
 
-    private static func drawBridge(at point: CGPoint, unit: CGFloat, in context: GraphicsContext, ink: Ink) {
-        var symbol = context
-        symbol.translateBy(x: point.x, y: point.y)
-        symbol.scaleBy(x: unit, y: unit)
-        let bridge = Path { shape in
-            shape.move(to: CGPoint(x: -8, y: 2.5))
-            shape.addLine(to: CGPoint(x: 8, y: 2.5))
-            for x: CGFloat in [-4, 4] {
-                shape.move(to: CGPoint(x: x, y: -4.2))
-                shape.addLine(to: CGPoint(x: x, y: 4.5))
-            }
-            shape.move(to: CGPoint(x: -7.8, y: 1.6))
-            shape.addQuadCurve(to: CGPoint(x: -4, y: -3.6), control: CGPoint(x: -5.5, y: 0.2))
-            shape.addQuadCurve(to: CGPoint(x: 4, y: -3.6), control: CGPoint(x: 0, y: 3.4))
-            shape.addQuadCurve(to: CGPoint(x: 7.8, y: 1.6), control: CGPoint(x: 5.5, y: 0.2))
-        }
-        symbol.stroke(bridge, with: .color(ink.bridge), style: StrokeStyle(lineWidth: 0.9, lineCap: .round, lineJoin: .round))
-    }
-
     private static func drawPlace(_ place: Place, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
         let point = Schematic.project(lat: place.lat, lon: place.lon)
         guard point.x.isFinite, point.y.isFinite else { return }
@@ -603,52 +568,7 @@ struct Drawing {
         context.fill(dot, with: .color(ink.blue))
     }
 
-    private static func drawVehicle(in context: GraphicsContext, mode: String, color: Color, light: Double) {
-        let isBus = mode == "bus"
-        let half: CGFloat = isBus ? 7.2 : 9.05
-        let width: CGFloat = isBus ? 7.35 : 7.85
-        let shell = CGRect(x: -half, y: -width / 2, width: 2 * half, height: width)
-        let body = rounded(shell, radius: isBus ? 2 : 3.1)
-        let shadow = rounded(shell.offsetBy(dx: -0.7, dy: 1.1), radius: 2.4)
-        context.fill(shadow, with: .color(.black.opacity(0.26)))
-        context.stroke(body, with: .color(rgb(0x18252D)), lineWidth: 1.8)
-        context.fill(body, with: .color(color))
-        context.stroke(body, with: .color(rgb(0xF6FBF6)), lineWidth: 0.72)
-
-        let frontGlass = CGRect(x: half - 4.1, y: -width / 2 + 1.15, width: 2.15, height: width - 2.3)
-        let rearGlass = CGRect(x: -half + 1.45, y: -width / 2 + 1.4, width: 1.45, height: width - 2.8)
-        let glass = rgb(0x1C3442)
-        context.fill(rounded(frontGlass, radius: 0.75), with: .color(glass))
-        context.fill(rounded(rearGlass, radius: 0.65), with: .color(glass))
-        context.fill(rounded(CGRect(x: frontGlass.maxX - 0.78, y: frontGlass.minY + 0.6, width: 0.48, height: frontGlass.height - 1.2), radius: 0.24), with: .color(rgb(0xAFCFDB)))
-
-        let windowCount = isBus ? 2 : 3
-        let step = (half * 2 - 7.5) / CGFloat(windowCount)
-        var windows = Path()
-        var lights = Path()
-        var tails = Path()
-        for side: CGFloat in [-1, 1] {
-            for index in 0..<windowCount {
-                let y = side * (width / 2 - 1.05) - 0.37
-                let x = -half + 3.2 + CGFloat(index) * step
-                windows.addPath(rounded(CGRect(x: x, y: y, width: step - 0.5, height: 0.74), radius: 0.32))
-            }
-            lights.addEllipse(in: circle(CGPoint(x: half - 0.9, y: side * (width / 2 - 1.3)), diameter: 1.1))
-            tails.addEllipse(in: circle(CGPoint(x: -half + 0.95, y: side * (width / 2 - 1.25)), diameter: 0.95))
-        }
-        context.fill(windows, with: .color(glass))
-        if !isBus {
-            let seam = Path { path in
-                path.move(to: CGPoint(x: -0.45, y: -width / 2 + 0.55))
-                path.addLine(to: CGPoint(x: -0.45, y: width / 2 - 0.55))
-            }
-            context.stroke(seam, with: .color(glass.opacity(0.64)), lineWidth: 0.55)
-        }
-        context.fill(tails, with: .color(rgb(0xFF8C78)))
-        context.fill(lights, with: .color(rgb(0xFFF5C8).opacity(light)))
-    }
-
-    private static func visibleRect(_ context: GraphicsContext) -> CGRect {
+    static func visibleRect(_ context: GraphicsContext) -> CGRect {
         let clip = context.clipBoundingRect
         if !clip.isNull, !clip.isInfinite, !clip.isEmpty {
             return clip

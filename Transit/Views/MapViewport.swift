@@ -1,13 +1,16 @@
 import SwiftUI
+import CoreLocation
 
 /// Full-screen, interactive viewport for the schematic map artwork.
 struct MapViewport: View {
     let tracks: [Track]
     let places: [Place]
     let location: CGPoint?
+    /// The rider's position, or home, used to pick out the next vehicles.
+    let focus: CLLocationCoordinate2D?
     let motion: Motion
     let demo: Bool
-    let onVehicle: (Marker) -> Void
+    let onVehicles: (VehicleLayout.Group) -> Void
 
     private let artworkSize = CGSize(width: 420, height: 750)
     // Keep vehicle positions identical across light/dark gallery comparisons.
@@ -29,6 +32,7 @@ struct MapViewport: View {
             let bounds = contentBounds
             let fit = fitScale(in: geometry.size, bounds: bounds)
             let viewSize = geometry.size
+            let focus = focus.map { motion.focus(lat: $0.latitude, lon: $0.longitude) }
             let currentScale = fit * effectiveZoom
             let currentOffset = CGSize(width: pan.width + gesturePan.width, height: pan.height + gesturePan.height)
             let center = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
@@ -37,7 +41,8 @@ struct MapViewport: View {
                     context.translateBy(x: center.x + currentOffset.width, y: center.y + currentOffset.height)
                     context.scaleBy(x: currentScale, y: currentScale)
                     context.translateBy(x: -bounds.midX, y: -bounds.midY)
-                    Drawing.base(&context, tracks: tracks, places: places, location: location, scale: currentScale, dark: dark)
+                    Drawing.base(&context, tracks: tracks, places: places, location: location, scale: currentScale, dark: dark,
+                                 covered: effectiveZoom == 1 ? controls(in: context.clipBoundingRect, scale: currentScale) : [])
                 }
                 TimelineView(.animation(minimumInterval: reduceMotion ? 10 : 1.0 / 30,
                                         paused: scenePhase != .active || Self.galleryTime != nil)) { timeline in
@@ -45,7 +50,7 @@ struct MapViewport: View {
                         context.translateBy(x: center.x + currentOffset.width, y: center.y + currentOffset.height)
                         context.scaleBy(x: currentScale, y: currentScale)
                         context.translateBy(x: -bounds.midX, y: -bounds.midY)
-                        Drawing.vehicles(&context, markers: motion.markers(at: Self.galleryTime ?? timeline.date, demo: demo), scale: currentScale, dark: dark)
+                        Drawing.vehicles(&context, markers: motion.markers(at: Self.galleryTime ?? timeline.date, demo: demo, focus: focus), scale: currentScale, dark: dark)
                     }
                 }
                 .allowsHitTesting(false)
@@ -118,13 +123,13 @@ struct MapViewport: View {
                                         gesturePan = .zero
                                     }
                                 case .second(let value):
-                                    let markers = motion.markers(at: Self.galleryTime ?? Date(), demo: demo)
-                                    let nearest = markers
+                                    let markers = motion.markers(at: Self.galleryTime ?? Date(), demo: demo, focus: focus)
+                                    let nearest = VehicleLayout.groups(markers, scale: currentScale)
                                         .map { ($0, screenPoint($0.point, size: viewSize, fit: fit, bounds: bounds)) }
                                         .map { ($0.0, hypot($0.1.x - value.location.x, $0.1.y - value.location.y)) }
                                         .filter { $0.1 <= 18 }
                                         .min { $0.1 < $1.1 }
-                                    if let marker = nearest?.0 { onVehicle(marker) }
+                                    if let group = nearest?.0 { onVehicles(group) }
                                 }
                             }
                     )
@@ -147,6 +152,12 @@ struct MapViewport: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
+    }
+
+    /// The two buttons at the top, in artwork coordinates.
+    private func controls(in visible: CGRect, scale: CGFloat) -> [CGRect] {
+        let size = CGSize(width: 130 / scale, height: 118 / scale)
+        return [visible.minX, visible.maxX - size.width].map { CGRect(origin: CGPoint(x: $0, y: visible.minY), size: size) }
     }
 
     private func fitScale(in size: CGSize, bounds: CGRect) -> CGFloat {

@@ -9,6 +9,7 @@ struct VehicleObservation: Sendable {
     let bearing: Double?
     let timestamp: Date
     let predictions: [String: Date]
+    var directionIndex: Int? = nil
 }
 
 actor VehicleFeed {
@@ -28,7 +29,8 @@ actor VehicleFeed {
 
     init() {}
 
-    func fetch(key: String) async throws -> [VehicleObservation] {
+    /// `agency` is a 511 operator code: "SF" for Muni or "CT" for Caltrain.
+    func fetch(key: String, agency: String = "SF") async throws -> [VehicleObservation] {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw Failure.missingKey }
 
@@ -38,7 +40,7 @@ actor VehicleFeed {
         endpoint.path = "/transit/VehicleMonitoring"
         endpoint.queryItems = [
             URLQueryItem(name: "api_key", value: key),
-            URLQueryItem(name: "agency", value: "SF"),
+            URLQueryItem(name: "agency", value: agency),
             URLQueryItem(name: "format", value: "json"),
         ]
         endpoint.percentEncodedQuery = endpoint.percentEncodedQuery?
@@ -105,7 +107,17 @@ actor VehicleFeed {
         }
 
         let bearing = number(journey["Bearing"]).flatMap { (0...360).contains($0) ? $0 : nil }
-        let destination = text(journey["DestinationName"]) ?? text(journey["DestinationRef"]) ?? ""
+        let destination = text(journey["DestinationName"]) ?? ""
+        // Muni uses inbound/outbound, except on the north/south T. These
+        // indices match the ordering of the bundled Muni GTFS patterns.
+        let direction: Int?
+        switch text(journey["DirectionRef"])?.uppercased() {
+        case "IB": direction = 1
+        case "OB": direction = 0
+        case "N" where line == "T": direction = 0
+        case "S" where line == "T": direction = 1
+        default: direction = nil
+        }
         let onwardCalls = objects(journey["OnwardCalls"]).flatMap { container in
             if let calls = container["OnwardCall"] { return objects(calls) }
             return [container]
@@ -113,14 +125,14 @@ actor VehicleFeed {
         var predictions: [String: Date] = [:]
         for call in objects(journey["MonitoredCall"]) + onwardCalls {
             guard let stop = text(call["StopPointRef"]),
-                  let arrival = date(call["ExpectedArrivalTime"]) else {
+                  let arrival = date(call["ExpectedDepartureTime"]) ?? date(call["ExpectedArrivalTime"]) else {
                 continue
             }
             predictions[stop] = min(predictions[stop] ?? arrival, arrival)
         }
 
         return VehicleObservation(id: id, line: line, lat: lat, lon: lon, destination: destination,
-                           bearing: bearing, timestamp: timestamp, predictions: predictions)
+                           bearing: bearing, timestamp: timestamp, predictions: predictions, directionIndex: direction)
     }
 
     private static func reportsFailure(_ object: JSONObject) -> Bool {

@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 @main
 struct TransitApp: App {
@@ -35,6 +36,8 @@ final class TransitModel {
     private(set) var tracks: [Track] = []
     let preview: Bool
     let previewScheme: ColorScheme?
+    /// `-focus lat,lon` stands in for a rider in gallery launches.
+    let previewFocus: CLLocationCoordinate2D?
 
     private let defaults = UserDefaults.standard
     private let selectionKey = "transit.selection"
@@ -47,6 +50,8 @@ final class TransitModel {
         // Gallery launches must never read personal places or spend the live data quota.
         preview = args.contains("-map") || args.contains("-picker")
         previewScheme = args.contains("-preview-dark") ? .dark : args.contains("-preview-light") ? .light : nil
+        let focus = args.firstIndex(of: "-focus").map { args.dropFirst($0 + 1).prefix(1).flatMap { $0.split(separator: ",").compactMap { Double($0) } } } ?? []
+        previewFocus = preview && focus.count == 2 ? CLLocationCoordinate2D(latitude: focus[0], longitude: focus[1]) : nil
         if let i = args.firstIndex(of: "-map"), i + 1 < args.count {
             select(Set(args[i + 1].split(separator: ",").map(String.init)))
         } else if !preview {

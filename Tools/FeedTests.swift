@@ -26,6 +26,7 @@ struct FeedTests {
                       "RecordedAtTime": "2026-12-24T10:03:41.125-08:00",
                       "MonitoredVehicleJourney": {
                         "LineRef": "38R",
+                        "DirectionRef": "OB",
                         "PublishedLineName": "Geary Rapid",
                         "DestinationName": "Point Lobos",
                         "VehicleRef": "031234",
@@ -85,7 +86,8 @@ struct FeedTests {
                     "RecordedAtTime": null,
                     "MonitoredVehicleJourney": {
                       "PublishedLineName": {"value": "N"},
-                      "DestinationRef": "Ocean Beach",
+                        "DestinationName": "Ocean Beach",
+                        "DirectionRef": "IB",
                       "VehicleRef": 1550,
                       "VehicleLocation": {"Latitude": 37.7651, "Longitude": -122.4751}
                     }
@@ -100,11 +102,12 @@ struct FeedTests {
         precondition(vehicles.count == 3)
         let bus = vehicles[0]
         precondition(bus.id == "031234" && bus.line == "38R" && bus.destination == "Point Lobos")
-        precondition(bus.lat == 37.7805 && bus.lon == -122.4269 && bus.bearing == 271.5)
+        precondition(bus.lat == 37.7805 && bus.lon == -122.4269 && bus.bearing == 271.5 && bus.directionIndex == 0)
         precondition(bus.timestamp == date("2026-12-24T18:03:41Z").addingTimeInterval(0.125))
         precondition(bus.predictions == [
             "15419": date("2026-12-24T18:04:30Z"),
             "15422": date("2026-12-24T18:06:30Z"),
+            "15423": date("2026-12-24T18:08:30Z"),
         ])
 
         let trolley = vehicles[1]
@@ -115,7 +118,7 @@ struct FeedTests {
         let train = vehicles[2]
         precondition(train.id == "1550" && train.line == "N" && train.destination == "Ocean Beach")
         precondition(train.bearing == nil && train.timestamp == date("2026-12-24T18:03:43Z"))
-        precondition(train.predictions.isEmpty)
+        precondition(train.predictions.isEmpty && train.directionIndex == 1)
     }
 
     static func decodeEmptyAndFailure() throws {

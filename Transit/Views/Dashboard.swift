@@ -1,47 +1,44 @@
 import SwiftUI
+import CoreLocation
 
 struct Dashboard: View {
     let model: TransitModel
     @Environment(\.scenePhase) private var phase
     @State private var locator = Locator()
-    @State private var motion: Motion
+    @State private var live: LiveTransit
     @State private var showingEditor = false
-    @State private var showingNearby = false
+    @State private var showingNearby = ProcessInfo.processInfo.arguments.contains("-nearby")
     @State private var showingStatus = false
-    @State private var selectedVehicle: Marker?
-    @State private var lastUpdate: Date?
-    @State private var observations: [VehicleObservation] = []
-    @State private var failureMessage: String?
-    @State private var refreshing = false
+    @State private var selectedVehicles: VehicleLayout.Group?
 
     init(model: TransitModel) {
         self.model = model
-        _motion = State(initialValue: Motion(tracks: model.tracks))
+        _live = State(initialValue: LiveTransit(tracks: model.tracks, preview: model.preview))
     }
 
-    private var key: String {
-        (Bundle.main.object(forInfoDictionaryKey: "Transit511Key") as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    private var demo: Bool { model.preview || key.isEmpty }
-    private var hasMuni: Bool {
-        model.selectedLines.contains { !["bart", "train"].contains($0.mode) }
+    private var services: [LiveTransit.Service] { LiveTransit.services(for: model.selectedLines) }
+    private var failed: [LiveTransit.Service] { services.filter { live.failures[$0] != nil } }
+    private var lastUpdate: Date? { services.lazy.compactMap { live.updates[$0] }.first }
+    private var focus: CLLocationCoordinate2D? {
+        locator.coordinate ?? model.previewFocus ?? model.places.first { $0.icon == "house.fill" }
+            .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
     }
     private var status: String {
-        if demo { return "Demo" }
-        if !hasMuni { return "Map only" }
-        if refreshing || (lastUpdate == nil && failureMessage == nil) { return "Updating" }
-        return failureMessage == nil ? "Live" : "Offline"
+        if live.demo { return "Demo" }
+        if services.contains(where: { live.updates[$0] == nil && live.failures[$0] == nil }) { return "Updating" }
+        if failed.isEmpty { return "Live" }
+        return failed.count == services.count ? "Offline" : "Partly live"
     }
 
     var body: some View {
         MapViewport(
             tracks: model.tracks,
             places: model.places,
-            location: locator.point,
-            motion: motion,
-            demo: demo,
-            onVehicle: { selectedVehicle = $0 }
+            location: locator.point ?? model.previewFocus.map { Schematic.project(lat: $0.latitude, lon: $0.longitude) },
+            focus: focus,
+            motion: live.motion,
+            demo: live.demo,
+            onVehicles: { selectedVehicles = $0 }
         )
         .id(model.selection.sorted().joined(separator: ","))
         .ignoresSafeArea()
@@ -68,7 +65,9 @@ struct Dashboard: View {
                 .accessibilityLabel("Nearby")
                 .glassEffect(.regular, in: Circle())
                 .sheet(isPresented: $showingNearby) {
-                    Nearby(locator: locator, lines: model.selectedLines, observations: observations, demo: demo)
+                    Nearby(locator: locator, lines: model.selectedLines, observations: live.observations,
+                           runs: live.recentRuns(at: .now), demo: live.demo,
+                           places: model.places)
                 }
             }
             .buttonStyle(.plain)
@@ -77,7 +76,7 @@ struct Dashboard: View {
         .overlay(alignment: .bottom) {
             Button { showingStatus = true } label: {
                 HStack(spacing: 7) {
-                    Circle().fill(status == "Live" ? Color.green : (status == "Offline" ? Color.orange : Color.secondary))
+                    Circle().fill(status == "Live" ? Color.green : (!failed.isEmpty ? Color.orange : Color.secondary))
                         .frame(width: 7, height: 7)
                     Text(status).font(.caption.weight(.semibold))
                     if let lastUpdate { Text("· \(lastUpdate, style: .time)").font(.caption).foregroundStyle(.secondary) }
@@ -93,65 +92,42 @@ struct Dashboard: View {
                 Text(statusMessage)
             }
         }
-        .sheet(item: $selectedVehicle) { marker in
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 10) {
-                    Text(marker.line.badge)
-                        .font(.caption.weight(.bold)).foregroundStyle(.white)
-                        .frame(width: 34, height: 34).background(marker.line.color, in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(marker.line.name).font(.headline)
-                        Text(marker.destination.isEmpty ? "Direction unavailable" : "To \(marker.destination)")
+        .sheet(item: $selectedVehicles) { group in
+            let line = group.anchor.line
+            let destinations = Dictionary(grouping: group.members, by: \.destination)
+                .map { (name: $0.key, count: $0.value.count) }.sorted { $0.name < $1.name }
+            HStack(alignment: .top, spacing: 12) {
+                Text(line.serviceBadge)
+                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).frame(minWidth: 34, minHeight: 34).background(line.serviceColor, in: Capsule())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(line.serviceName).font(.headline)
+                    ForEach(destinations, id: \.name) { destination in
+                        Text((destination.count > 1 ? "\(destination.count) × " : "")
+                             + (destination.name.isEmpty ? "Direction unavailable" : "To \(destination.name)"))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    Spacer()
                 }
+                Spacer()
             }
-            .padding(20).presentationDetents([.height(115)]).presentationDragIndicator(.visible)
+            .padding(20)
+            .presentationDetents([.height(95 + 22 * CGFloat(destinations.count))])
+            .presentationDragIndicator(.visible)
         }
-        .onChange(of: model.selection) {
-            motion = Motion(tracks: model.tracks)
-            motion.update(observations, at: .now)
+        .onChange(of: model.selection) { live.show(model.tracks) }
+        .task(id: phase == .active ? services : []) {
+            if phase == .active { await live.run(services) }
         }
-        .task(id: phase == .active && !demo && hasMuni) {
-            guard phase == .active, !demo, hasMuni else { return }
-            while !Task.isCancelled {
-                // A single agency-wide response also covers edits to the selection.
-                let delay = lastUpdate?.addingTimeInterval(61).timeIntervalSinceNow ?? 0
-                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-                guard !Task.isCancelled else { break }
-                await refresh()
-                if failureMessage != nil { try? await Task.sleep(for: .seconds(61)) }
-            }
+        .onChange(of: phase, initial: true) {
+            if phase == .active, !model.preview { locator.resume() }
         }
     }
 
     private var statusMessage: String {
-        if demo { return "These vehicles are simulated. Add a 511 key in Xcode to see live Muni service." }
-        if !hasMuni { return "BART and Caltrain are shown without live positions." }
-        if let failureMessage { return "Live vehicle data is unavailable. \(failureMessage)" }
-        return lastUpdate.map { "Live 511 vehicle positions. Last updated \( $0.formatted(date: .omitted, time: .shortened) ). BART and Caltrain are shown as static routes." }
-            ?? "Live 511 vehicle positions. BART and Caltrain are shown as static routes."
-    }
-
-    @MainActor
-    private func refresh() async {
-        refreshing = true
-        defer { refreshing = false }
-        do {
-            let observations = try await VehicleFeed().fetch(key: key)
-            try Task.checkCancellation()
-            motion.update(observations, at: .now)
-            self.observations = observations
-            lastUpdate = .now
-            failureMessage = nil
-        } catch is CancellationError {
-            return
-        } catch VehicleFeed.Failure.rateLimited, VehicleFeed.Failure.httpStatus(429) {
-            failureMessage = "511’s hourly limit was reached. We’ll retry automatically."
-        } catch {
-            // Keep the last successful state; never replace failures with simulated positions.
-            failureMessage = "Could not refresh right now."
-        }
+        if live.demo { return "These vehicles are simulated. Add a 511 key in Xcode to see live service." }
+        var parts = failed.map { "\($0.name): \(live.failures[$0] ?? "")" }
+        if services.contains(.muni) { parts.append("Muni positions come from 511.") }
+        if services.contains(where: { $0 != .muni }) { parts.append("BART and Caltrain positions are estimated from station times.") }
+        return parts.joined(separator: "\n")
     }
 }

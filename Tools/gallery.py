@@ -18,6 +18,8 @@ OUT = ROOT / "Gallery"
 SCENES = [
     ("favorites-light", "Favorites · Light", "light", "22,24,F,J,K,L,M,N"),
     ("favorites-dark", "Favorites · Dark", "dark", "22,24,F,J,K,L,M,N"),
+    ("near-light", "Near you · Light", "light", "22,24,F,J,K,L,M,N"),
+    ("near-dark", "Near you · Dark", "dark", "22,24,F,J,K,L,M,N"),
     ("picker-light", "Choose your routes", "light", "-picker"),
     ("market-light", "Market Street", "light", "J,K,L,M,N"),
     ("mission-light", "Mission District", "light", "14,14R,22,49,B-Y"),
@@ -46,12 +48,14 @@ def main():
     try:
         for slug, title, appearance, selection in SCENES:
             style = "-preview-" + appearance
+            # 16th St Mission station, not anyone's address.
+            focus = ["-focus", "37.7650,-122.4197"] if slug.startswith("near") else []
             if selection == "-picker":
                 run("xcrun", "simctl", "launch", "--terminate-running-process",
                     udid, APP, "-picker", style)
             else:
                 run("xcrun", "simctl", "launch", "--terminate-running-process",
-                    udid, APP, "-map", selection, style, "-gallery-frame")
+                    udid, APP, "-map", selection, style, "-gallery-frame", *focus)
             time.sleep(4)
             image = OUT / (slug + ".png")
             run("xcrun", "simctl", "io", udid, "screenshot", str(image))

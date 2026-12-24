@@ -6,6 +6,11 @@ struct Line: Codable, Identifiable, Sendable {
     let mode: String
     let patterns: [Pattern]
 
+    /// All BART lines share one track through San Francisco, so the map and
+    /// departures treat them as a single service.
+    var serviceBadge: String { mode == "bart" ? "BART" : badge }
+    var serviceName: String { mode == "bart" ? "BART" : name }
+    var serviceColor: Color { mode == "bart" ? Color(red: 0, green: 141.0 / 255, blue: 173.0 / 255) : color }
     var badge: String { mode == "bart" ? String(id.suffix(1)) : id }
     var color: Color {
         let palette: [UInt32] = [0x167876, 0xDE6045, 0x6459AC, 0x3187B8, 0xBD4678, 0x7A8D29, 0x944B38]
@@ -73,17 +78,30 @@ struct Track {
     }
 
     private static func rounded(_ vertices: [CGPoint]) -> [CGPoint] {
+        let vertices = vertices.enumerated().compactMap { index, vertex in
+            index == 0 || vertex != vertices[index - 1] ? vertex : nil
+        }
         guard vertices.count > 2 else { return vertices }
         var samples = [vertices[0]]
         for i in 1..<(vertices.count - 1) {
             let a = vertices[i - 1], b = vertices[i], c = vertices[i + 1]
             let left = hypot(a.x - b.x, a.y - b.y), right = hypot(c.x - b.x, c.y - b.y)
-            let cut = min(12, 0.48 * min(left, right))
-            guard cut > 0 else { continue }
+            let incoming = CGPoint(x: (b.x - a.x) / left, y: (b.y - a.y) / left)
+            let outgoing = CGPoint(x: (c.x - b.x) / right, y: (c.y - b.y) / right)
+            let cross = incoming.x * outgoing.y - incoming.y * outgoing.x
+            let dot = incoming.x * outgoing.x + incoming.y * outgoing.y
+            let turn = abs(atan2(cross, dot))
+            // Keep shallow bends nearly straight. The cap also leaves space
+            // between consecutive corners on short street jogs.
+            let cut = min(8, 7 * tan(turn / 2), 0.45 * min(left, right))
+            guard cut >= 0.2 else {
+                samples.append(b)
+                continue
+            }
             let dx = (a.x - b.x) * cut / left, dy = (a.y - b.y) * cut / left
             let ex = (c.x - b.x) * cut / right, ey = (c.y - b.y) * cut / right
-            for step in 0...10 {
-                let t = CGFloat(step) / 10, u = 1 - t
+            for step in 0...8 {
+                let t = CGFloat(step) / 8, u = 1 - t
                 samples.append(CGPoint(x: b.x + dx*u*u + ex*t*t, y: b.y + dy*u*u + ey*t*t))
             }
         }
@@ -98,4 +116,13 @@ struct Marker: Identifiable {
     let point: CGPoint
     let angle: CGFloat // radians, zero = facing right, positive clockwise
     let destination: String
+    var role = Role.normal
+
+    enum Role {
+        /// No rider position is known, so every vehicle looks the same.
+        case normal
+        /// The next one to reach the rider in its direction.
+        case next
+        case other
+    }
 }

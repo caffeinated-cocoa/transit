@@ -32,6 +32,7 @@ struct Schematic {
         let selected: Set<String>
         private let pitch: CGFloat = 8.3
         private let marketOrder = ["N", "F", "L", "M", "K", "J", "BART"]
+        private let tunnelOrder = ["L", "M", "K"]
 
         private func offset(_ id: String, among order: [String]) -> CGFloat {
             let active = order.filter(selected.contains)
@@ -44,14 +45,36 @@ struct Schematic {
             return point(x + shift, 568 - x + shift)
         }
 
-        func tunnel(_ id: String, at x: CGFloat, _ y: CGFloat) -> CGPoint {
-            let shift = offset(id, among: ["L", "M", "K"]) / sqrt(2)
-            return point(x + shift, y + shift)
+        func market(_ id: String, crossingX x: CGFloat) -> CGPoint {
+            point(x, marketSum(id) - x)
         }
 
-        func sloat(_ id: String, at x: CGFloat, _ y: CGFloat) -> CGPoint {
-            let shift = offset(id, among: ["M", "K"]) / sqrt(2)
-            return point(x + shift, y + shift)
+        func market(_ id: String, crossingY y: CGFloat) -> CGPoint {
+            point(marketSum(id) - y, y)
+        }
+
+        private func marketSum(_ id: String) -> CGFloat {
+            568 + sqrt(2) * offset(id, among: marketOrder)
+        }
+
+        func tunnel(_ id: String, at x: CGFloat) -> CGPoint {
+            let shift = offset(id, among: tunnelOrder) / sqrt(2)
+            return point(x + shift, 587 - x + shift)
+        }
+
+        func twinPeaksBends(_ id: String) -> [CGPoint] {
+            // Join two diagonal corridors with a parallel 22.5° jog.
+            // Intersect the offset centerlines to keep the lanes evenly
+            // spaced through both bends, regardless of which lines are on.
+            let slope = 1 + sqrt(2.0) as CGFloat
+            let tunnelSum = tunnel(id, at: 0).y + tunnel(id, at: 0).x
+            let marketSum = marketSum(id)
+            let shift = (offset(id, among: marketOrder) + offset(id, among: tunnelOrder)) / 2
+            let intercept = 568 + (slope - 1) * 195 + hypot(slope, 1) * shift
+            return [marketSum, tunnelSum].map { sum in
+                let x = (intercept - sum) / (slope - 1)
+                return point(x, sum - x)
+            }
         }
 
         // Mission Street stays one lane outside whatever occupies Market, so
@@ -110,8 +133,8 @@ struct Schematic {
         case "22":
             return Drawing(
                 vertices: points([
-                    (214, 92), (214, 299), (225, 320), (225, 374),
-                    (243, 392), (354, 392), (374, 372), (374, 350), (363, 339),
+                    (214, 92), (214, 302), (225, 313), (225, 382),
+                    (235, 392), (354, 392), (374, 372), (374, 350), (363, 339),
                 ]),
                 stops: [
                     stop("Marina", 214, 92, .terminal),
@@ -119,9 +142,9 @@ struct Schematic {
                     stop("Pacific Heights", 214, 167),
                     stop("Japantown", 214, 237),
                     stop("Fillmore & Hayes", 214, 281, .local),
-                    stop("Duboce", 223, 316, .transfer),
+                    stop("Duboce", 221, 309, .transfer),
                     stop("Church", 225, 331, .transfer),
-                    stop("16th & Church", 233, 382, .transfer),
+                    stop("16th & Church", 225, 377, .transfer),
                     stop("16th & Mission", 277, 392, .transfer),
                     stop("Potrero", 319, 392),
                     stop("Chase Center", 374, 366, .transfer),
@@ -131,8 +154,8 @@ struct Schematic {
         case "24":
             return Drawing(
                 vertices: points([
-                    (230, 167), (187, 167), (187, 306), (200, 319), (200, 444),
-                    (215, 459), (215, 470), (245, 500), (309, 500), (328, 481), (375, 481),
+                    (230, 167), (187, 167), (187, 320), (196, 329), (196, 449),
+                    (247, 500), (309, 500), (328, 481), (375, 481),
                 ]),
                 stops: [
                     stop("Jackson & Webster", 230, 167, .terminal),
@@ -141,9 +164,9 @@ struct Schematic {
                     stop("Divisadero & Geary", 187, 242),
                     stop("Divisadero & Hayes", 187, 279, .local),
                     stop("Divisadero & Haight", 187, 303),
-                    stop("Castro", 200, 354, .transfer),
-                    stop("Castro & 24th", 200, 425),
-                    stop("Noe Valley", 215, 469, .local),
+                    stop("Castro", 196, 350, .transfer),
+                    stop("Castro & 24th", 196, 425),
+                    stop("Noe Valley", 216, 469, .local),
                     stop("30th & Church", 248, 500, .transfer),
                     stop("Cortland", 273, 500),
                     stop("Bayshore", 310, 499, .local),
@@ -153,35 +176,33 @@ struct Schematic {
         case "F":
             return Drawing(
                 vertices: points([
-                    (270, 87), (295, 87), (312, 104), (330, 143), (337, 170),
-                    (351, 195), (354, 211),
-                ]) + [c.market(id, at: 345), c.market(id, at: 207)],
+                    (270, 87), (294, 87), (314, 107), (354, 187),
+                ]) + [c.market(id, crossingX: 354), c.market(id, at: 207)],
                 stops: [
                     stop("Fisherman’s Wharf", 270, 87, .terminal),
                     stop("Pier 39", 306, 98),
                     stop("Pier 27", 331, 149, .local),
                     stop("Broadway", 343, 180, .local),
-                    stop("Ferry Building", 354, 207),
+                    stop("Ferry Building", c.market(id, crossingX: 354), .local),
                 ] + c.subway(id, through: 231) + [stop("Castro", c.market(id, at: 207), .terminal)]
             )
         case "J":
             return Drawing(
-                vertices: [c.market(id, at: 345), c.market(id, at: 232)] + points([
-                    (238, 360), (238, 402), (245, 413), (245, 451), (239, 460),
-                    (239, 486), (254, 501), (254, 512), (217, 549), (192, 552),
+                vertices: [c.market(id, at: 345), c.market(id, crossingX: 241)] + points([
+                    (241, 490), (251, 500), (251, 517), (213, 555), (192, 555),
                 ]),
                 stops: c.subway(id, through: 231).map { station in
                     station.name == "Church"
-                        ? stop("Church", c.market(id, at: 232), .transfer)
+                        ? stop("Church", 241, 347, .transfer)
                         : station
                 } + [
-                    stop("16th & Church", 238, 382, .transfer),
-                    stop("Dolores Park", 240, 407),
-                    stop("Church & 24th", 245, 433),
-                    stop("Church & 28th", 239, 473, .local),
-                    stop("30th & Church", 248, 495, .transfer),
-                    stop("Glen Park", 248, 518, .transfer),
-                    stop("Balboa Park", 192, 552, .terminal),
+                    stop("16th & Church", 241, 377, .transfer),
+                    stop("Dolores Park", 241, 407),
+                    stop("Church & 24th", 241, 433),
+                    stop("Church & 28th", 241, 473, .local),
+                    stop("30th & Church", 251, 500, .transfer),
+                    stop("Glen Park", 247, 521, .transfer),
+                    stop("Balboa Park", 192, 555, .terminal),
                 ]
             )
         case "K", "L", "M":
@@ -189,20 +210,20 @@ struct Schematic {
         case "N":
             return Drawing(
                 vertices: points([
-                    (350, 300), (366, 284), (375, 265), (375, 240), (361, 220),
-                ]) + [c.market(id, at: 351), c.market(id, at: 242)] + points([
-                    (211, 320), (187, 344), (169, 344), (137, 376), (29, 376),
+                    (350, 300), (375, 275), (375, 241),
+                ]) + [c.market(id, at: 351), c.market(id, crossingY: 309)] + points([
+                    (208, 309), (141, 376), (29, 376),
                 ]),
                 stops: [
                     stop("4th & King", 350, 300, .terminal),
-                    stop("Oracle Park", 368, 280),
+                    stop("Oracle Park", 369, 281),
                     stop("Brannan", 375, 263, .local),
-                    stop("Folsom", 371, 235, .local),
+                    stop("Folsom", 370, 236, .local),
                 ] + c.subway(id, through: 242) + [
-                    stop("Duboce", 224, 320, .transfer),
-                    stop("Duboce Park", 204, 327, .local),
-                    stop("Cole Valley", 187, 344),
-                    stop("Inner Sunset", 150, 362),
+                    stop("Duboce", 221, 309, .transfer),
+                    stop("Duboce Park", 200, 317, .local),
+                    stop("Cole Valley", 177, 340),
+                    stop("Inner Sunset", 148, 369),
                     stop("Judah & 19th", 105, 376),
                     stop("Sunset Blvd", 67, 376),
                     stop("Judah & 43rd", 43, 376, .local),
@@ -314,53 +335,53 @@ struct Schematic {
     }
 
     private static func westPortal(_ id: String, corridors c: Corridors) -> Drawing {
-        let forestHill = c.tunnel(id, at: 160, 425)
-        let portal = c.tunnel(id, at: 132, 455)
-        let vertices = [
-            c.market(id, at: 345), c.market(id, at: 207), c.tunnel(id, at: 185, 383),
-            c.tunnel(id, at: 185, 400), portal,
-        ]
+        let forestHill = c.tunnel(id, at: 160)
+        let portal = c.tunnel(id, at: 132)
+        let vertices = [c.market(id, at: 345)] + c.twinPeaksBends(id)
         let stops = c.subway(id, through: 207) + [
             stop("Forest Hill", forestHill, .transfer),
             stop("West Portal", portal, .transfer),
         ]
 
         if id == "L" {
+            let tunnel = c.tunnel(id, at: 115)
+            let taraval = point(tunnel.x + tunnel.y - 472, 472)
             return Drawing(
-                vertices: vertices + points([(116, 457), (102, 472), (47, 472), (33, 487), (33, 511), (27, 519)]),
+                vertices: vertices + [taraval] + points([(48, 472), (33, 487), (33, 519)]),
                 stops: stops + [
                     stop("Taraval & 19th", 103, 472),
                     stop("Taraval & 30th", 80, 472, .local),
                     stop("Taraval & Sunset", 64, 472),
                     stop("Taraval & 46th", 33, 487, .local),
-                    stop("SF Zoo", 27, 519, .terminal),
+                    stop("SF Zoo", 33, 519, .terminal),
                 ]
             )
         }
 
-        let sloat = c.sloat(id, at: 111, 483)
-        let branch = c.sloat(id, at: 99, 495)
-        let sharedVertices = vertices + [sloat, branch]
+        let sloat = c.tunnel(id, at: 112)
         let sharedStops = stops + [stop("St. Francis Circle", sloat, .transfer)]
         if id == "K" {
+            let branch = c.tunnel(id, at: 100)
+            let ocean = point(branch.x + 515 - branch.y, 515)
             return Drawing(
-                vertices: sharedVertices + points([(118, 515), (165, 515), (173, 523), (173, 553)]),
+                vertices: vertices + [branch, ocean] + points([(165, 515), (173, 523), (173, 555)]),
                 stops: sharedStops + [
                     stop("Ocean & Junipero Serra", 118, 515),
                     stop("Ocean & Miramar", 141, 515, .local),
-                    stop("City College", 168, 518),
-                    stop("Balboa Park", 173, 553, .terminal),
+                    stop("City College", 173, 526),
+                    stop("Balboa Park", 173, 555, .terminal),
                 ]
             )
         }
+        let stonestown = point(88, c.tunnel(id, at: 88).y + c.tunnel(id, at: 88).x - 88)
         return Drawing(
-            vertices: sharedVertices + points([(88, 514), (88, 582), (106, 600), (121, 600), (136, 579), (168, 565)]),
+            vertices: vertices + [stonestown] + points([(88, 582), (106, 600), (120, 600), (165, 555)]),
             stops: sharedStops + [
                 stop("Stonestown", 88, 534),
                 stop("SF State", 88, 566),
                 stop("Randolph & Arch", 107, 600, .local),
-                stop("Ocean View", 137, 579),
-                stop("Balboa Park", 168, 565, .terminal),
+                stop("Ocean View", 141, 579),
+                stop("Balboa Park", 165, 555, .terminal),
             ]
         )
     }

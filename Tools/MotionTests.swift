@@ -10,6 +10,10 @@ struct MotionTests {
         directionAndAnchors()
         correctionAndStaleness()
         prediction()
+        stopTimes()
+        reportedDirection()
+        trains()
+        nextVehicles()
         demoAndSharedTrack()
         print("Motion tests passed")
     }
@@ -84,8 +88,97 @@ struct MotionTests {
         motion.update([fix("vehicle", lon: 0.0008, time: 10)], at: next)
         let settled = motion.markers(at: next.addingTimeInterval(25), demo: false)[0]
         let later = motion.markers(at: next.addingTimeInterval(60), demo: false)[0]
-        precondition(settled.point.x > 48 && settled.point.x < 70, "Extrapolate a short distance beyond the fix")
-        precondition(settled.point == later.point, "Stop extrapolating after the horizon")
+        let last = motion.markers(at: next.addingTimeInterval(90), demo: false)[0]
+        precondition(settled.point.x > 60 && settled.point.x < 95, "Continue at the recent pace")
+        precondition(later.point.x <= 101 && later.point.y < 6, "Wait at the second stop without new data")
+        precondition(later.point == last.point, "Stop extrapolating after the horizon")
+    }
+
+    private static func stopTimes() {
+        // The first report alone is enough to start moving. Middle is 55 m away.
+        var motion = Motion(tracks: [track()])
+        func report(_ arrival: TimeInterval) -> VehicleObservation {
+            VehicleObservation(id: "vehicle", line: "14", lat: 0, lon: 0.0005, destination: "", bearing: 90,
+                               timestamp: start, predictions: ["middle": start.addingTimeInterval(arrival)])
+        }
+        motion.update([report(20)], at: start)
+        let xs = [0.0, 10, 20, 60].map { motion.markers(at: start.addingTimeInterval($0), demo: false)[0].point.x }
+        precondition(xs[0] < xs[1] && xs[1] < xs[2], "Move toward a predicted stop")
+        precondition(abs(xs[2] - 60) < 1.5 && abs(xs[3] - 60) < 1.5, "Arrive on time and wait there")
+
+        var layover = Motion(tracks: [track()])
+        layover.update([report(600)], at: start)
+        precondition(layover.markers(at: start, demo: false)[0].point
+                     == layover.markers(at: start.addingTimeInterval(60), demo: false)[0].point, "Do not creep in a layover")
+    }
+
+    private static func reportedDirection() {
+        var motion = Motion(tracks: [track()])
+        var report = fix("vehicle", bearing: 90)
+        report.directionIndex = 1
+        motion.update([report], at: start)
+        precondition(motion.markers(at: start, demo: false)[0].destination == "West End",
+                     "Trust the feed's direction over a compass reading")
+    }
+
+    private static func trains() {
+        // Three stations 1.1 km apart on a straight northbound track.
+        let stops = (0..<3).map { Stop(id: "M\($0)0-2", name: "Station \($0)", lat: Double($0) * 0.01, lon: 0) }
+        let shape = stops.map { [$0.lat, $0.lon] }
+        let line = Line(id: "B-Y", name: "Yellow", mode: "bart", patterns: [
+            Pattern(destination: "North", stops: stops, shape: shape),
+            Pattern(destination: "South", stops: stops.reversed(), shape: shape.reversed()),
+        ])
+        let points = [CGPoint(x: 0, y: 200), CGPoint(x: 0, y: 100), CGPoint.zero]
+        let track = Track(line: line, vertices: points,
+                          stops: zip(stops, points).map { MapStop(name: $0.name, point: $1, kind: .station) })
+        func run(_ id: String, _ direction: Int, _ calls: [(String, Double)]) -> TrainRun {
+            TrainRun(id: id, line: "BART", directionIndex: direction, destination: id, calls: calls.map {
+                TrainRun.Call(station: $0.0, arrival: start.addingTimeInterval($0.1), departure: start.addingTimeInterval($0.1 + 20))
+            })
+        }
+        var motion = Motion(tracks: [track])
+        motion.update([
+            run("north", 0, [("M10", 0), ("M20", 120), ("X", 400)]), run("south", 1, [("M10", 0), ("M00", 120)]),
+            run("first", 0, [("M10", 30)]), run("later", 0, [("M00", 900), ("M10", 1_000)]),
+            run("away", 0, [("X", 50)]),
+        ], line: "BART", at: start)
+        func y(_ id: String, _ time: Double) -> CGFloat? {
+            motion.markers(at: start.addingTimeInterval(time), demo: false).first { $0.destination == id }?.point.y
+        }
+        precondition(abs(y("north", 10)! - 100) < 1, "Dwell at the station")
+        precondition(abs(y("north", 70)! - 50) < 2 && abs(y("south", 70)! - 150) < 2, "Travel between stations, each way")
+        precondition(y("north", 200) == nil, "Leave past the edge of the map")
+        precondition((101...199).contains(y("first", 0)!), "Work back from the first listed arrival")
+        precondition(y("later", 0) == nil && y("later", 850) == nil && y("away", 0) == nil, "Hide trains not on the map")
+        let before = y("north", 70)!
+        motion.update([run("north", 0, [("M20", 160)])], line: "BART", at: start.addingTimeInterval(70))
+        precondition(abs(y("north", 70)! - before) < 0.1, "Do not jump when times change")
+        precondition(y("south", 70) == nil, "Drop trains missing from a new response")
+
+        var ending = Motion(tracks: [track])
+        ending.update([run("last", 0, [("M10", 0)])], line: "BART", at: start)
+        ending.update([], line: "BART", at: start.addingTimeInterval(50))
+        let finishing = ending.markers(at: start.addingTimeInterval(50), demo: false)
+        precondition((1...99).contains(finishing.first!.point.y), "Finish the trip after the last listed station")
+        precondition(ending.markers(at: start.addingTimeInterval(130), demo: false).isEmpty)
+    }
+
+    private static func nextVehicles() {
+        var motion = Motion(tracks: [track()])
+        motion.update([
+            fix("far", lon: 0.0002), fix("near", lon: 0.0008), fix("passed", lon: 0.0014),
+            fix("back", lon: 0.0016, bearing: 270), fix("gone", lon: 0.0004, bearing: 270),
+        ], at: start)
+        func roles(_ focus: Motion.Focus?) -> [String: Marker.Role] {
+            Dictionary(uniqueKeysWithValues: motion.markers(at: start, demo: false, focus: focus)
+                .map { (String($0.id.dropFirst(3)), $0.role) })
+        }
+        precondition(roles(motion.focus(lat: 0, lon: 0.001)) ==
+                     ["far": .other, "near": .next, "passed": .other, "back": .next, "gone": .other],
+                     "Choose the closest vehicle still approaching, once per direction")
+        precondition(roles(motion.focus(lat: 1, lon: 1)).values.allSatisfy { $0 == .other }, "Ignore distant routes")
+        precondition(roles(nil).values.allSatisfy { $0 == .normal })
     }
 
     private static func demoAndSharedTrack() {

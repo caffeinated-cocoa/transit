@@ -40,22 +40,24 @@ struct MotionPath {
     }
 
     func project(
-        _ point: CGPoint, heading: CGPoint? = nil,
+        _ point: CGPoint, heading: CGPoint? = nil, headingWeight: Double = 48,
         near previous: Double? = nil, reach: Double = 0,
         within range: ClosedRange<Double>? = nil, tolerance: Double = .infinity
     ) -> Projection? {
         var best: Projection?
         for segment in segments {
             let x = Double(point.x - segment.start.x), y = Double(point.y - segment.start.y)
-            let t = min(1, max(0, (x * segment.dx + y * segment.dy) / (segment.length * segment.length)))
+            let lower = max(0, ((range?.lowerBound ?? 0) - segment.offset) / segment.length)
+            let upper = min(1, ((range?.upperBound ?? length) - segment.offset) / segment.length)
+            guard lower <= upper else { continue }
+            let t = min(upper, max(lower, (x * segment.dx + y * segment.dy) / (segment.length * segment.length)))
             let distance = segment.offset + t * segment.length
-            if let range, !range.contains(distance) { continue }
             let error = hypot(x - t * segment.dx, y - t * segment.dy)
             guard error <= tolerance else { continue }
             var score = error
             if let heading {
                 let alignment = (Double(heading.x) * segment.dx + Double(heading.y) * segment.dy) / segment.length
-                score += 48 * (1 - alignment)
+                score += headingWeight * (1 - alignment)
             }
             if let previous {
                 score += min(140, max(0, abs(previous - distance) - reach) * 0.25)

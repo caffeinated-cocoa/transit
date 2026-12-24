@@ -6,15 +6,17 @@ On first launch, pick lines or tap **Use example lines** for the 22, 24, F, J, K
 
 ## Vehicle data
 
-Without a key the app runs in **Demo**, with simulated vehicles. For Muni service, copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig`, replace the placeholder with your [511 token](https://511.org/open-data/token), and rebuild. The key is embedded in the built app. Use separate keys for friends: 511's default 60 requests/hour is shared by all devices using a token, while the app can only count attempts on this device.
+Without a key the app runs in **Demo**, with simulated vehicles. For live service, copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig`, replace the placeholder with your [511 token](https://511.org/open-data/token), and rebuild. The key is embedded in the built app. Use separate keys for friends: 511's default 60 requests/hour is shared by all devices using a token, while the app can only count attempts on this device.
 
-The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute. Movement between observations is estimated. Nearby arrival times depend on the returned stop predictions. BART and Caltrain have schematic routes and demo vehicles only. BART covers Daly City through Embarcadero, including 16th St Mission. Caltrain covers Bayshore through 4th & King.
+The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute (roughly 235 KB each time). Movement between observations is estimated from upcoming stop times.
+
+BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes; Muni slows to every 76 seconds alongside it to stay within the shared hourly limit. BART covers Daly City through Embarcadero, including 16th St Mission. Caltrain covers Bayshore through 4th & King.
 
 Line choices and places stay on this device. Address search uses Apple Maps. Optional location is held in memory. The map is a diagram; it intentionally simplifies route variations, distances and the positions of saved places.
 
 ## Development
 
-Run `bash Tools/check.sh` for offline feed, motion and schematic tests. These compile as standalone programs on macOS.
+Run `bash Tools/check.sh` for offline feed, motion, departure and schematic tests. These compile as standalone programs on macOS.
 
 ```sh
 xcodebuild -project Transit.xcodeproj -scheme Transit -configuration Debug \
