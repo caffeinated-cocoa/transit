@@ -1,0 +1,18 @@
+# Transit
+
+Build an iPhone-sized, playful transit diagram for riders who already know San Francisco. The first question the map should answer is “Where is everything right now?” Keep arrival times secondary. The owner's visual reference is the September 2024 Muni Metro diagram. Keep UI copy short and add changes to `COPY.md` for review.
+
+## Working agreement
+
+- Astra coordinates, reviews visual results and integrates. Balance delegated usage roughly evenly across OpenAI and Anthropic over the project. On OpenAI use Sol for difficult coding and Luna for other tasks. On Anthropic use Sonnet 5.6 for most coding and Haiku 5.5 for simple tasks. Verify the model versions in the catalog before using a moving alias. The whole project's cost target is $100. Avoid unbounded retries and ask before expanding the provider list.
+- Give each worker exclusive ownership of a small set of files and explicit acceptance criteria. Keep only one owner for Xcode configuration and one simulator driver at a time. Use separate build directories for concurrent tests.
+- Before changing shared interfaces, coordinate with their consumers. Report changed files, tests run and open questions. Check in with the owner on substantial design and architecture decisions.
+- Private local repository. No publishing or hosted backend. Keep personal addresses, secrets and raw feed downloads out of commits and screenshots. Use demo launches for visual testing.
+
+## Interfaces
+
+- `Tools/compile.py` compiles three local GTFS archives into `Transit/Resources/network.json`. Keep pattern zero in the same order as the schematic track. Stop IDs are strings; a Muni stop code may be the stop ID plus 10000.
+- `Transit/Model/Network.swift` is the shared contract. Geographic points use latitude then longitude. Artwork points use x right, y down in a 420 × 750 portrait space. Marker angles are clockwise radians from the positive x-axis.
+- `Transit/Map/` owns geometry and Canvas drawing. Avoid work proportional to the whole network during animation. Preserve major turns, consistent lane order and stop order. Use the 22, 24, F, J, K, L, M and N together for visual review.
+- `Transit/Realtime/` owns foreground 511 requests, matching and motion. Never turn a failed request into simulated service. No live requests in automated tests.
+- `Transit/Views/` owns SwiftUI. The Xcode project synchronizes `Transit/`; keep command-line test entry points under `Tools/`.

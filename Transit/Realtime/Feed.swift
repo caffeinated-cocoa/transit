@@ -1,0 +1,221 @@
+import Foundation
+
+struct VehicleObservation: Sendable {
+    let id: String
+    let line: String
+    let lat: Double
+    let lon: Double
+    let destination: String
+    let bearing: Double?
+    let timestamp: Date
+    let predictions: [String: Date]
+}
+
+actor VehicleFeed {
+    enum Failure: Error {
+        case missingKey
+        case rateLimited(retryAt: Date)
+        case budgetStorage
+        case transport(URLError.Code)
+        case invalidResponse
+        case httpStatus(Int)
+        case serviceRejected
+        case invalidPayload
+    }
+
+    private static let budget = RequestBudget()
+    private static let session = URLSession(configuration: .ephemeral)
+
+    init() {}
+
+    func fetch(key: String) async throws -> [VehicleObservation] {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw Failure.missingKey }
+
+        var endpoint = URLComponents()
+        endpoint.scheme = "https"
+        endpoint.host = "api.511.org"
+        endpoint.path = "/transit/VehicleMonitoring"
+        endpoint.queryItems = [
+            URLQueryItem(name: "api_key", value: key),
+            URLQueryItem(name: "agency", value: "SF"),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        endpoint.percentEncodedQuery = endpoint.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
+        guard let url = endpoint.url else { throw Failure.invalidResponse }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+
+        try Task.checkCancellation()
+        try await Self.budget.reserve()
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request, delegate: NoRedirects())
+        } catch {
+            try Task.checkCancellation()
+            // A URLSession error can include the request URL and its API key.
+            throw Failure.transport((error as? URLError)?.code ?? .unknown)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure.httpStatus(http.statusCode)
+        }
+        return try Self.decode(data)
+    }
+
+    static func decode(_ data: Data) throws -> [VehicleObservation] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject,
+              let siri = root["Siri"] as? JSONObject,
+              let service = siri["ServiceDelivery"] as? JSONObject else {
+            throw Failure.invalidPayload
+        }
+        if reportsFailure(service) { throw Failure.serviceRejected }
+        guard let delivery = service["VehicleMonitoringDelivery"],
+              delivery is JSONObject || delivery is [Any] else {
+            throw Failure.invalidPayload
+        }
+
+        let responseTime = date(service["ResponseTimestamp"])
+        var observations: [VehicleObservation] = []
+        for delivery in objects(delivery) {
+            if reportsFailure(delivery) { throw Failure.serviceRejected }
+            let deliveryTime = date(delivery["ResponseTimestamp"]) ?? responseTime
+            observations += objects(delivery["VehicleActivity"]).compactMap {
+                observation($0, deliveryTime: deliveryTime)
+            }
+        }
+        return observations
+    }
+
+    private typealias JSONObject = [String: Any]
+
+    private static func observation(_ activity: JSONObject, deliveryTime: Date?) -> VehicleObservation? {
+        guard let journey = activity["MonitoredVehicleJourney"] as? JSONObject,
+              let id = text(journey["VehicleRef"]) ?? text(activity["VehicleMonitoringRef"]),
+              let line = text(journey["LineRef"]) ?? text(journey["PublishedLineName"]),
+              let location = journey["VehicleLocation"] as? JSONObject,
+              let lat = number(location["Latitude"]), (-90...90).contains(lat),
+              let lon = number(location["Longitude"]), (-180...180).contains(lon),
+              let timestamp = date(activity["RecordedAtTime"]) ?? deliveryTime else {
+            return nil
+        }
+
+        let bearing = number(journey["Bearing"]).flatMap { (0...360).contains($0) ? $0 : nil }
+        let destination = text(journey["DestinationName"]) ?? text(journey["DestinationRef"]) ?? ""
+        let onwardCalls = objects(journey["OnwardCalls"]).flatMap { container in
+            if let calls = container["OnwardCall"] { return objects(calls) }
+            return [container]
+        }
+        var predictions: [String: Date] = [:]
+        for call in objects(journey["MonitoredCall"]) + onwardCalls {
+            guard let stop = text(call["StopPointRef"]),
+                  let arrival = date(call["ExpectedArrivalTime"]) else {
+                continue
+            }
+            predictions[stop] = min(predictions[stop] ?? arrival, arrival)
+        }
+
+        return VehicleObservation(id: id, line: line, lat: lat, lon: lon, destination: destination,
+                           bearing: bearing, timestamp: timestamp, predictions: predictions)
+    }
+
+    private static func reportsFailure(_ object: JSONObject) -> Bool {
+        let status = object["Status"]
+        return (status as? NSNumber) === NSNumber(value: false)
+            || text(status)?.lowercased() == "false"
+            || (object["ErrorCondition"].map { !($0 is NSNull) } ?? false)
+    }
+
+    // 511 uses both singleton objects and arrays for repeated SIRI elements.
+    private static func objects(_ value: Any?) -> [JSONObject] {
+        if let object = value as? JSONObject { return [object] }
+        return (value as? [Any] ?? []).compactMap { $0 as? JSONObject }
+    }
+
+    private static func text(_ value: Any?) -> String? {
+        if let object = value as? JSONObject {
+            return text(object["value"] ?? object["#text"])
+        }
+        if let string = value as? String {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        // JSONSerialization bridges Booleans and numbers to NSNumber.
+        guard let number = value as? NSNumber,
+              number !== NSNumber(value: true), number !== NSNumber(value: false) else {
+            return nil
+        }
+        return number.stringValue
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        guard let string = text(value), let number = Double(string), number.isFinite else {
+            return nil
+        }
+        return number
+    }
+
+    private static func date(_ value: Any?) -> Date? {
+        guard let string = text(value) else { return nil }
+        return try? Date.ISO8601FormatStyle().parse(string)
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            // One reservation covers one request, and the API key stays on api.511.org.
+            nil
+        }
+    }
+
+    actor RequestBudget {
+        private static let window: TimeInterval = 3_600
+        private let fileURL: URL?
+
+        init(fileURL: URL? = nil) {
+            self.fileURL = fileURL
+        }
+
+        func reserve(at time: Date? = nil) throws {
+            let now = time ?? .now
+            do {
+                let file = try fileURL ?? Self.defaultFileURL()
+                var requests: [Date]
+                do {
+                    let data = try Data(contentsOf: file)
+                    requests = try JSONDecoder().decode([Date].self, from: data)
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                    requests = []
+                }
+
+                let cutoff = now.addingTimeInterval(-Self.window)
+                requests.removeAll { $0 <= cutoff }
+                if requests.count >= 60, let oldest = requests.min() {
+                    throw Failure.rateLimited(retryAt: oldest.addingTimeInterval(Self.window))
+                }
+                requests.append(now)
+                // Save before the network request, including attempts that may fail or be cancelled.
+                try JSONEncoder().encode(requests).write(to: file, options: .atomic)
+            } catch let failure as Failure {
+                throw failure
+            } catch {
+                throw Failure.budgetStorage
+            }
+        }
+
+        private static func defaultFileURL() throws -> URL {
+            let manager = FileManager.default
+            let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                          appropriateFor: nil, create: true)
+            let directory = support.appending(path: Bundle.main.bundleIdentifier ?? "Transit",
+                                              directoryHint: .isDirectory)
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            return directory.appending(path: "511-vehicle-requests.json")
+        }
+    }
+}

@@ -1,0 +1,43 @@
+Transit network data sources
+
+Muni: San Francisco Municipal Transportation Agency GTFS feed
+(https://muni-gtfs.apps.sfmta.com/data/muni_gtfs-current.zip).
+Required SFMTA data disclaimer (License Agreement §3): “The SFMTA provides
+the Data to Licensee on an ‘as is’ and ‘as available’ basis. The SFMTA makes
+no representations or warranties of any kind, express or implied, as to the
+accuracy of the Data. SFMTA does not warrant that the Data will be error-free
+and assumes no responsibility for anyone's use of the information. The SFMTA
+disclaims all warranties in the Data and any application that uses the Data,
+whether express or implied, including but not limited to implied warranties of
+merchantability and fitness for a particular purpose. A Licensee and any third
+party that accesses or uses the Data or uses any application produced or
+provided by the Licensee that uses the Data does so at its own risk and
+assumes all liability arising from the use of the Data or an application that
+uses the Data.”
+
+Required SFMTA liability disclaimer (License Agreement §4): “The Licensee
+agrees that the SFMTA and its employees, officers, directors and agents shall
+not be liable for damages of any kind arising from the use of Data or any
+application that uses the Data including but not limited to direct, indirect,
+incidental, punitive and consequential, and or special damages. The Licensee
+shall display or include this disclaimer in any use agreement for any
+application of the Data created or provided by Licensee.”
+
+Required derivative-data notice (License Agreement §12):
+“Reproduced with permission granted by the City and County of San Francisco.
+The information has been provided by means of a nonexclusive, limited, and
+revocable license granted by the City and County of San Francisco.
+
+The City and County of San Francisco does not guarantee the accuracy,
+adequacy, completeness or usefulness of any information. The City and County
+of San Francisco provides this information "as is," without warranty of any
+kind, express or implied, including but not limited to warranties of
+merchantability or fitness for a particular purpose, and assumes no
+responsibility for anyone's use of the information.”
+
+BART: https://www.bart.gov/dev/schedules/google_transit.zip
+Caltrain: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip
+Muni and regional transit information attribution: 511.org.
+
+The generated network is a derived, simplified selection of GTFS routes,
+stops, and shapes. Refer to each source provider's terms for reuse conditions.

@@ -1,0 +1,28 @@
+# Transit · San Francisco
+
+A personal transit map for iPhone. Open `Transit.xcodeproj` in Xcode 27 and run the **Transit** scheme. Choose your signing team for a physical phone. No third-party app dependencies or server setup.
+
+On first launch, pick lines or tap **Use example lines** for the 22, 24, F, J, K, L, M and N. Save to open the map. Pinch or double-tap to zoom, drag to explore and tap a vehicle for its direction. **Lines** lets you edit the map and save places. The location button is optional.
+
+## Vehicle data
+
+Without a key the app runs in **Demo**, with simulated vehicles. For Muni service, copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig`, replace the placeholder with your [511 token](https://511.org/open-data/token), and rebuild. The key is embedded in the built app. Use separate keys for friends: 511's default 60 requests/hour is shared by all devices using a token, while the app can only count attempts on this device.
+
+The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute. Movement between observations is estimated. Nearby arrival times depend on the returned stop predictions. BART and Caltrain have schematic routes and demo vehicles only. BART covers Daly City through Embarcadero, including 16th St Mission. Caltrain covers Bayshore through 4th & King.
+
+Line choices and places stay on this device. Address search uses Apple Maps. Optional location is held in memory. The map is a diagram; it intentionally simplifies route variations, distances and the positions of saved places.
+
+## Development
+
+Run `bash Tools/check.sh` for offline feed, motion and schematic tests. These compile as standalone programs on macOS.
+
+```sh
+xcodebuild -project Transit.xcodeproj -scheme Transit -configuration Debug \
+  -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath .build build
+xcrun simctl install 'iPhone 17' .build/Build/Products/Debug-iphonesimulator/Transit.app
+python3 Tools/gallery.py --device 'iPhone 17'
+```
+
+The last two commands require a booted simulator. The gallery writes `Gallery/index.html`. Use launch arguments `-picker` or `-map 22,24,F,J,K,L,M,N` to preview without touching your saved map or using the live feed.
+
+The bundled data is sufficient to build. To refresh it, put the [Muni](https://www.sfmta.com/reports/gtfs-transit-data), [BART](https://www.bart.gov/schedules/developers/gtfs) and [Caltrain](https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip) GTFS ZIPs in `Data/Raw/` as `muni.zip`, `bart.zip` and `caltrain.zip`. Run `python3 Tools/compile.py` and review the gallery before adopting changed route shapes. See `Transit/Resources/Notices.txt` for source information.

@@ -1,0 +1,20 @@
+# Local data and build products
+Data/Raw/
+DerivedData/
+.build/
+Gallery/
+__pycache__/
+
+# macOS and Xcode local state
+.DS_Store
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM/
+
+# Optional local credentials
+Config/Secrets.xcconfig
