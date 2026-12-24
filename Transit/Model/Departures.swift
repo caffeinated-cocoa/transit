@@ -65,9 +65,9 @@ enum Departures {
             let group = group.sorted { $0.line.id < $1.line.id }
             let closest = group.map(\.closest).min { $0.metres < $1.metres }!
             let inbound = group.flatMap { $0.inbound?.times ?? [] }
-            let outbound = group.flatMap { ($0.outbound?.times ?? []).prefix(group.count > 1 ? 1 : 3) }
+            let outbound = group.flatMap { ($0.outbound?.times ?? []).prefix(group.count > 1 ? 1 : 2) }
             return Row(lines: group.map(\.line), stop: displayName(closest.stop.name), metres: closest.metres,
-                       inbound: Array(inbound.sorted { $0.time < $1.time }.prefix(3)),
+                       inbound: Array(inbound.sorted { $0.time < $1.time }.prefix(2)),
                        outbound: outbound.sorted { $0.time < $1.time })
         }
         return roughlyByDistance(rows)
@@ -88,7 +88,6 @@ enum Departures {
 
     static func times(line: Line, direction: Int, stop: Stop,
                       observations: [VehicleObservation], now: Date) -> [Date] {
-        let ids = [stop.id, Int(stop.id).map { String($0 + 10_000) }].compactMap { $0 }
         // Without a reported direction, only a one-way stop is unambiguous.
         let shared = line.patterns.enumerated().contains { index, pattern in
             index != direction && pattern.stops.contains { $0.id == stop.id }
@@ -98,7 +97,7 @@ enum Departures {
             // Allow a little clock skew; older positions are stale.
             guard (-30...180).contains(now.timeIntervalSince(vehicle.timestamp)),
                   vehicle.directionIndex.map({ $0 == direction }) ?? !shared,
-                  let time = ids.compactMap({ vehicle.predictions[$0] }).filter({ $0 > now }).min()
+                  let time = stop.arrival(in: vehicle.predictions) ?? vehicle.estimates[stop.id], time > now
             else { continue }
             byVehicle[vehicle.id] = min(time, byVehicle[vehicle.id] ?? time)
         }

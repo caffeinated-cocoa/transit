@@ -36,7 +36,7 @@ final class VehicleLayer: UIView {
 
     /// Vehicles are small dots riding in their line, so the map stays readable.
     /// With a line in focus, its closest ones grow a symbol and minutes.
-    func show(_ markers: [Marker], focused: Bool, names: [CGRect]) {
+    func show(_ markers: [Marker], focused: Bool, names: [CGRect], visible: CGRect) {
         var gone = views
         for marker in markers {
             let look = VehicleView.Look(line: marker.line.id, large: focused && marker.isNext, dark: dark)
@@ -61,17 +61,17 @@ final class VehicleLayer: UIView {
             views[id] = nil
             view.leave()
         }
-        label(focused ? markers.filter (\.isNext) : [], names: names)
+        label(focused ? markers.filter (\.isNext) : [], names: names, visible: visible)
     }
 
-    private func label(_ markers: [Marker], names: [CGRect]) {
+    private func label(_ markers: [Marker], names: [CGRect], visible: CGRect) {
         let labelled = Set(markers.map(\.id))
         for (id, view) in views where !labelled.contains(id) { view.caption = nil }
         var taken = names
         for marker in markers {
             guard let view = views[marker.id] else { continue }
-            view.caption = (marker.inbound ? "IB" : "OB", marker.minutes.map { $0 < 1 ? "Now" : "\($0) min" })
-            view.avoid(taken, at: marker.point, scale: scale)
+            view.caption = (marker.line.shortDestination(inbound: marker.inbound), marker.minutes.map { $0 < 1 ? "Now" : "\($0) min" })
+            view.avoid(taken, within: visible, at: marker.point, scale: scale)
             taken.append(view.bubbleArea(at: marker.point, scale: scale))
         }
     }
@@ -103,13 +103,13 @@ private final class VehicleView: UIView {
             CATransaction.commit()
         }
     }
-    /// The direction, and the time when it is still on its way.
+    /// Where it's headed, and the time when it is still on its way.
     var caption: (way: String, time: String?)? {
         didSet {
             guard caption?.way != oldValue?.way || caption?.time != oldValue?.time else { return }
             if let caption {
                 let text = NSMutableAttributedString(string: caption.way, attributes: [
-                    .font: UIFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: UIColor.secondaryLabel,
+                    .font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: UIColor.secondaryLabel,
                 ])
                 if let time = caption.time { text.append(NSAttributedString(string: "  " + time)) }
                 bubble.attributedText = text
@@ -194,13 +194,14 @@ private final class VehicleView: UIView {
                       width: size.width / scale, height: size.height / scale)
     }
 
-    /// Moves the bubble to a side that covers no name, staying put while it can.
-    func avoid(_ names: [CGRect], at point: CGPoint, scale: CGFloat) {
-        func covers(_ side: Side) -> Bool {
+    /// Moves the bubble to a side that is on screen and covers no name, staying put while it can.
+    func avoid(_ names: [CGRect], within visible: CGRect, at point: CGPoint, scale: CGFloat) {
+        func cost(_ side: Side) -> Int {
             let area = area(on: side, at: point, scale: scale)
-            return names.contains { $0.intersects(area) }
+            return (visible.contains(area) ? 0 : 2) + (names.contains { $0.intersects(area) } ? 1 : 0)
         }
-        guard covers(side), let clear = Side.allCases.first(where: { !covers($0) }) else { return }
+        let current = cost(side)
+        guard current > 0, let clear = Side.allCases.min(by: { cost($0) < cost($1) }), cost(clear) < current else { return }
         side = clear
         UIView.animate(withDuration: 0.25) { self.bubble.center = self.center(on: clear) }
     }

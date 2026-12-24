@@ -10,6 +10,8 @@ struct VehicleObservation: Sendable {
     let timestamp: Date
     let predictions: [String: Date]
     var directionIndex: Int? = nil
+    /// By stop ID, for a vehicle without predictions. See `Estimates`.
+    var estimates: [String: Date] = [:]
 }
 
 actor VehicleFeed {

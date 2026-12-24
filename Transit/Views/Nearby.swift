@@ -19,14 +19,13 @@ struct LineRow: View {
                     Text(title)
                         .lineLimit(1)
                     if let departures {
-                        HStack(spacing: 8) {
-                            times("IB", spoken: "Inbound", departures.inbound, named: false)
-                            times("OB", spoken: "Outbound", departures.outbound, named: departures.lines.count > 1)
+                        Group {
+                            times(departures.destination(inbound: true), departures.inbound, named: false)
+                            times(departures.destination(inbound: false), departures.outbound, named: departures.lines.count > 1)
                         }
-                        .font(.footnote)
+                        .font(.subheadline)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
                     }
                 }
             }
@@ -37,18 +36,27 @@ struct LineRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// "IB 4, 12, 18 min", taking half the row so that columns line up.
-    private func times(_ label: String, spoken: String, _ departures: [Departures.Departure], named: Bool) -> some View {
+    /// "Downtown    4, 12 min"
+    private func times(_ destination: String, _ departures: [Departures.Departure], named: Bool) -> some View {
         let shown = departures.filter { $0.time > now }
-        let list = shown.map { departure in
-            let minutes = departure.minutes(from: now), time = minutes == 0 ? "Now" : "\(minutes)"
+        var list = Text("")
+        var spoken: [String] = []
+        for (index, departure) in shown.enumerated() {
+            let minutes = departure.minutes(from: now)
             // Outbound lines part ways, so say which one it is.
-            return named ? "\(departure.line) \(time)" : time
-        }.joined(separator: ", ")
-        let unit = shown.last.map { $0.minutes(from: now) > 0 } == true ? " min" : ""
-        return Text("\(Text(label).fontWeight(.semibold).foregroundStyle(.secondary))  \(Text(shown.isEmpty ? "–" : list + unit))")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("\(spoken): \(shown.isEmpty ? "no times" : list + unit)")
+            let name = Text(named ? "\(departure.line) " : "").foregroundStyle(.secondary)
+            let value = Text(minutes == 0 ? "Now" : "\(minutes)").fontWeight(index == 0 ? .bold : .regular)
+            let ending = Text(index < shown.count - 1 ? ", " : minutes == 0 ? "" : " min").foregroundStyle(.secondary)
+            list = Text("\(list)\(name)\(value)\(ending)")
+            spoken.append((named ? "\(departure.line) " : "") + (minutes == 0 ? "now" : "\(minutes) minutes"))
+        }
+        return HStack(spacing: 8) {
+            Text(destination).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            (shown.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
+                .layoutPriority(1)
+                .accessibilityLabel(shown.isEmpty ? "no times" : spoken.joined(separator: ", "))
+        }
     }
 }
 
@@ -110,14 +118,23 @@ struct NearbyStrip: View {
     private func time(_ departures: [Departures.Departure], spoken: String) -> some View {
         let minutes = departures.first { $0.time > now }?.minutes(from: now)
         return Group {
-            if let minutes, minutes > 0 {
-                Text("\(Text("\(minutes)").font(.subheadline.weight(.semibold))) \(Text("min").font(.caption).foregroundStyle(.secondary))")
+            if minutes == 0 {
+                Text("Now")
             } else {
-                Text(minutes == nil ? "–" : "Now")
-                    .font(.subheadline.weight(minutes == nil ? .regular : .semibold))
-                    .foregroundStyle(minutes == nil ? .tertiary : .primary)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    // Room for two digits, so that every "min" lines up.
+                    Text("00").hidden().overlay(alignment: .trailing) {
+                        Text(minutes.map(String.init) ?? "–")
+                            .fixedSize()
+                            .foregroundStyle(minutes == nil ? .tertiary : .primary)
+                    }
+                    if minutes != nil {
+                        Text("min").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
+        .font(.subheadline.weight(.semibold))
         .monospacedDigit()
         .contentTransition(.numericText())
         .frame(height: Self.timeHeight)

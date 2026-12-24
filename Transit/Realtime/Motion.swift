@@ -33,14 +33,6 @@ struct Motion {
     private struct PathStop {
         let stop: Stop
         let meters: Double
-
-        func arrival(in predictions: [String: Date]) -> Date? {
-            if let id = Int(stop.id), (0..<10_000).contains(id),
-               let arrival = predictions[String(id + 10_000)] {
-                return arrival
-            }
-            return predictions[stop.id]
-        }
     }
 
     private struct Direction {
@@ -155,6 +147,7 @@ struct Motion {
         let path: MotionTrajectory
         let destination: String
         let predictions: [String: Date]
+        let estimates: [String: Date]
     }
 
     private struct DemoVehicle {
@@ -256,7 +249,7 @@ struct Motion {
             fixes[id] = Fix(id: id, route: routeIndex, direction: match.direction, timestamp: observation.timestamp,
                             meters: match.meters, path: path,
                             destination: observation.destination.isEmpty ? direction.destination : observation.destination,
-                            predictions: observation.predictions)
+                            predictions: observation.predictions, estimates: observation.estimates)
         }
         ordered = fixes.keys.sorted().compactMap { fixes[$0] }
     }
@@ -472,7 +465,7 @@ struct Motion {
     private func minutes(for vehicle: Vehicle, to pass: Focus.Pass, after date: Date) -> Int {
         let time: Date? = switch vehicle.source {
         case .fix(let index):
-            PathStop(stop: pass.stop, meters: 0).arrival(in: ordered[index].predictions).flatMap { $0 > date ? $0 : nil }
+            (pass.stop.arrival(in: ordered[index].predictions) ?? ordered[index].estimates[pass.stop.id]).flatMap { $0 > date ? $0 : nil }
         case .train(let index):
             trains[index].run.calls.first { $0.station == pass.stop.station && $0.departure > date }
                 .map { max(date, $0.arrival) }
@@ -648,7 +641,7 @@ struct Motion {
         let end = max(meters, direction.alignment.range.upperBound)
         let ahead = direction.stops.filter { $0.meters > meters + 20 && $0.meters <= end + 1 }
         let due = ahead.compactMap { stop -> (meters: Double, seconds: Double)? in
-            guard let arrival = stop.arrival(in: observation.predictions) else { return nil }
+            guard let arrival = stop.stop.arrival(in: observation.predictions) else { return nil }
             let seconds = arrival.timeIntervalSince(observation.timestamp)
             return seconds > 5 ? (stop.meters, seconds) : nil
         }

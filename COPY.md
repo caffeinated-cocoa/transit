@@ -26,7 +26,7 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 ## Map
 
 - Edit Lines · Saved Places · About · Center near me
-- IB [4] min · OB Now
+- [Balboa Park] [4] min · [Downtown] Now
 - Spoken: Expands the panel · Collapses the panel · Expand panel · Collapse panel · Show all lines
 - Location / Settings · Cancel · OK
 - [line name]
@@ -52,7 +52,9 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 ## Location and arrivals
 
 - Nearby · Near Home
-- [4] min · Now · – / IB [4, 12, 18] min · OB [K 4, L 5] min (spoken: Inbound, Outbound, [4] minutes, now, no times)
+- Collapsed: IB · OB · [4] min · Now · – (spoken: Inbound, Outbound, [4] minutes, now, no times)
+- Expanded: [Downtown] [4, 12] min · [West Portal] [K 4, L 5] min
+- Short destinations, inbound / outbound: BART East Bay / Daly City · Caltrain San Francisco / Peninsula · J, K, M Downtown / Balboa Park · L Downtown / SF Zoo · N Caltrain / Ocean Beach · K L M together Downtown / West Portal · other Metro groups Downtown / Outbound · T Chinatown / Sunnydale · F Wharf / Castro · 22 Marina / Mission Bay · 24 Pac Heights / Bayview · the rest are in `Destinations.swift`
 - Use My Location · Finding You…
 - iOS permission: Show where you are on your map and find nearby stops.
 - Location access is off. Allow it in Settings, then try again.

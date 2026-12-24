@@ -9,6 +9,8 @@ struct DepartureTests {
         staleAndPast()
         directions()
         grouping()
+        estimates()
+        try! destinations()
         rail()
         if CommandLine.arguments.count > 2 {
             try snapshot(network: CommandLine.arguments[1], feed: CommandLine.arguments[2])
@@ -66,6 +68,34 @@ struct DepartureTests {
         precondition(times(shared, [vehicle("a", "J", stop: "100", in: 60, direction: nil)]).isEmpty)
     }
 
+    static func estimates() {
+        let j = line("J", [home, next, market])
+        func silent(_ stop: Stop, direction: Int? = 1) -> VehicleObservation {
+            VehicleObservation(id: "silent", line: "J", lat: stop.lat, lon: stop.lon, destination: "", bearing: nil,
+                               timestamp: now, predictions: [:], directionIndex: direction)
+        }
+        let timed = VehicleObservation(id: "timed", line: "J", lat: home.lat, lon: home.lon, destination: "", bearing: nil, timestamp: now,
+                                       predictions: ["100": now, "101": now.addingTimeInterval(300)], directionIndex: 1)
+        let filled = Estimates.fill([timed, silent(home), silent(home, direction: nil)], lines: [j])
+        precondition(filled[0].estimates.isEmpty && filled[2].estimates.isEmpty, "Only a silent vehicle with a direction needs one")
+        let expected = filled[1].estimates["101"]!.timeIntervalSince(now)
+        precondition(abs(expected - 300) < 1, "Move at the pace of the line's other vehicles")
+        precondition(times(j, [filled[1]], stop: next) == [filled[1].estimates["101"]!], "Departures use the estimate")
+        let late = Estimates.fill([silent(next)], lines: [j])[0]
+        precondition(late.estimates["100"] == nil && late.estimates["102"]! > now, "Stops behind it get none")
+    }
+
+    /// A street corner means that a line is missing from the list.
+    static func destinations() throws {
+        let network = try JSONDecoder().decode([Line].self, from: Data(contentsOf: URL(fileURLWithPath: "Transit/Resources/network.json")))
+        for line in network {
+            for inbound in [true, false] {
+                let name = line.shortDestination(inbound: inbound)
+                precondition(name.count <= 15 && !name.contains("&") && !name.contains("/"), "\(line.id) needs a short destination, not \(name)")
+            }
+        }
+    }
+
     static func grouping() {
         let away = stop("103", 37.750, -122.427)
         let lines = [
@@ -82,6 +112,8 @@ struct DepartureTests {
         precondition(metro.inbound.map(\.line) == ["N", "J"], "Any inbound train will do, soonest first")
         precondition(metro.outbound.map(\.line) == ["N", "J"], "Outbound lists each line once")
         precondition(metro.next.id == "N")
+        precondition(metro.destination(inbound: true) == "Downtown" && metro.destination(inbound: false) == "Outbound")
+        precondition(lines[0].shortDestination(inbound: false) == "Balboa Park")
         func row(_ id: String, _ metres: Double) -> Departures.Row {
             Departures.Row(lines: [line(id, [home, next])], stop: "", metres: metres, inbound: [], outbound: [])
         }

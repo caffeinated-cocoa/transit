@@ -359,7 +359,8 @@ final class MapView: UIView, UIScrollViewDelegate {
     fileprivate func step() {
         guard placed, let content else { return }
         vehicles.scale = scroll.zoomScale
-        vehicles.show(markers(), focused: content.selected != nil, names: content.selected == nil ? [] : tiles.last?.plan.names ?? [])
+        vehicles.show(markers(), focused: content.selected != nil, names: content.selected == nil ? [] : tiles.last?.plan.names ?? [],
+                      visible: world.convert(open(bounds.size), from: self))
     }
 }
 
