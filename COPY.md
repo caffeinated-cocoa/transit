@@ -4,6 +4,12 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 
 ## First launch and editing
 
+- What’s coming your way / Use your location to see what’s heading toward you. / Use my location · Not now
+- Home and Work / Pick your own contact card to put them on the map. Addresses are looked up with Apple Maps and saved on this device. / Use my contact card · Skip · Continue
+- Finding addresses… / Added [Home / Work / Home and Work].
+- That card has no home or work address.
+- Couldn’t find your [Home / Work] address.
+- [Home / Work] is outside San Francisco, so it wasn’t added.
 - Your network
 - Pick the lines you ride.
 - Try 3–10 to start. / [count] selected
@@ -14,12 +20,15 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 - Daly City ↔ Embarcadero
 - Save · Cancel
 - About and notices · Notices · Done
-- No location access needed. Places are saved on this device.
+- Places are saved on this device.
 
 ## Map
 
-- Lines · Nearby · Show whole network · Center near me
-- [line name] / To [destination] / [count] × To [destination] / Direction unavailable
+- Nearby · Lines · Saved places · About and notices · Center near me
+- [J] 9 min · [J] Now
+- Spoken: Expands the panel · Collapses the panel · Expand panel · Collapse panel · Show all lines
+- Location / Settings · Cancel · OK
+- [line name] / To [destination] · [minutes] min / Now / [count] × To [destination] / Direction unavailable
 - Demo · Updating · Live · Partly live · Offline
 - Transit data · OK
 - These vehicles are simulated. Add a 511 key in Xcode to see live service.
@@ -29,10 +38,6 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 - [Muni / Caltrain]: 511’s hourly limit was reached. We’ll retry automatically.
 - Couldn’t load the map
 
-### Map landmarks
-
-- Golden Gate · Presidio · Golden Gate Park · Ferry Building · Oracle Park · Twin Peaks · Lake Merced · McLaren Park
-- Coit Tower · Transamerica Pyramid · Dragon Gate · City Hall · Painted Ladies · Palace of Fine Arts · Castro Theatre · Mission Dolores · Dolores Park · Sutro Tower · Chase Center · SF Zoo · Stern Grove
 
 ## Places
 
@@ -46,11 +51,10 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 
 ## Location and arrivals
 
-- Nearby · My location · [place name] · Use my location · Refresh location · Clear location
+- My location · [place name] · Use my location · Stop using location
 - Downtown · Other ways · Southbound
-- Walk times are rough straight-line estimates.
-- ~[minutes] min (spoken: About [minutes] minute walk)
-- Leave now · Leave in [minutes] min · Tight to catch · No live times · Demo · no live times
+- [minutes] min (spoken: About [minutes] minute walk)
+- Leave now · Leave in [minutes] min · Tight to catch · No live times
 - Show where you are on the map and find nearby stops.
 - iOS permission: Show where you are on your map and find nearby stops.
 - Getting your location… / Finding you…
@@ -58,3 +62,9 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 - Couldn’t get a San Francisco location. Try again.
 - Departs in [minutes, …] min · <1
 - No nearby stops / None of your lines stop nearby this way.
+
+## Map names
+
+- Neighborhoods: MARINA · RICHMOND · PRESIDIO · GOLDEN GATE PARK · PACIFIC HEIGHTS · NOB HILL · SUNSET · SOMA · MISSION · POTRERO HILL · BAYVIEW
+- Sights: Alcatraz · Palace of Fine Arts · Coit Tower · Ferry Building · Oracle Park · Sutro Baths · Conservatory of Flowers · Twin Peaks · Vermont St · Pier 70 · Bernal Hill · Heron’s Head · McLaren Park · Candlestick
+- Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford

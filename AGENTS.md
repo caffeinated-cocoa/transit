@@ -12,8 +12,10 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 ## Interfaces
 
 - `Tools/compile.py` compiles three local GTFS archives into `Transit/Resources/network.json`. Keep pattern zero in the same order as the schematic track. Stop IDs are strings; a Muni stop code may be the stop ID plus 10000.
-- `Transit/Model/Network.swift` is the shared contract. Geographic points use latitude then longitude. Artwork points use x right, y down in a 420 × 750 portrait space. Marker angles are clockwise radians from the positive x-axis.
+- `Transit/Model/Network.swift` is the shared contract. Geographic points use latitude then longitude. Artwork points use x right, y down in a 660 × 700 space, with the wider bay drawn beyond it. Marker angles are clockwise radians from the positive x-axis.
 - `Transit/Map/` owns geometry and Canvas drawing. Avoid work proportional to the whole network during animation. Preserve major turns, consistent lane order and stop order. Use the 22, 24, F, J, K, L, M and N together for visual review.
+- `Tools/parks.py` compiles DataSF park outlines into `Transit/Resources/parks.json`. `Transit/Map/Surroundings.swift` holds scenery outside the city.
+- `Drawing.base` draws shapes and labels as separate layers so `MapViewport` can fade names. Zoom levels live in `Drawing.Detail`.
 - `Transit/Map/VehicleArt.swift` draws the animated layer. `VehicleLayout` sizes and groups vehicles for both drawing and taps.
 - `Transit/Realtime/` owns foreground requests, matching and motion. `LiveTransit` schedules every service and holds its failure state. Muni vehicles arrive as `VehicleObservation` positions; BART and Caltrain arrive as `TrainRun` station times. Don't match live trip IDs against bundled timetables: they change with each schedule. Never turn a failed request into simulated service. No live requests in automated tests.
 - `Transit/Views/` owns SwiftUI. The Xcode project synchronizes `Transit/`; keep command-line test entry points under `Tools/`.

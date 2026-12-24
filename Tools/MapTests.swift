@@ -50,6 +50,8 @@ struct MapTests {
         }
 
         checkSharedCorridors(lines)
+        checkSpacing(lines)
+        checkProjection()
         print("\(checks) checks, \(failures.count) failures")
         // The same defect usually recurs in many selections; list it once.
         var seen = Set<String>()
@@ -139,6 +141,61 @@ struct MapTests {
         }
     }
 
+    // Neighbouring lines stay far enough apart to tell apart with vehicles on them.
+    private static func checkSpacing(_ lines: [Line]) {
+        let ids = ["14", "14R", "22", "24", "F", "J", "B-Y"]
+        let tracks = Schematic(lines: lines.filter { ids.contains($0.id) }).tracks
+        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.line.id, $0) })
+        func gap(_ first: String, _ second: String, at target: CGPoint, atLeast minimum: CGFloat) {
+            guard let a = byID[first], let b = byID[second] else {
+                return expect(false, "[spacing] missing \(first) or \(second)")
+            }
+            let near = nearestPoint(to: target, on: a.points).point
+            let separation = nearestPoint(to: near, on: b.points).distance
+            expect(separation >= minimum - 0.01, "[spacing] \(first)/\(second) \(fmt(separation)) pt near (\(fmt(near.x)), \(fmt(near.y)))")
+        }
+        // Downtown along Market.
+        gap("F", "B-Y", at: point(442, 268), atLeast: 44)
+        gap("B-Y", "14", at: point(458, 283), atLeast: 18)
+        // The Mission.
+        gap("B-Y", "14", at: point(400, 490), atLeast: 18)
+        gap("B-Y", "14R", at: point(360, 600), atLeast: 18)
+        // Duboce, Church, 16th and Castro.
+        for y: CGFloat in [360, 420, 500] {
+            gap("22", "24", at: point(310, min(y, 450)), atLeast: 30)
+        }
+        for y: CGFloat in [390, 430, 500] {
+            gap("J", "22", at: point(345, y == 462 ? 430 : y), atLeast: 30)
+        }
+        // Station names need room along Market for labelled vehicles.
+        for id in ["F", "J", "B-Y"] {
+            let downtown = ["Embarcadero", "Montgomery", "Powell", "Civic Center"]
+            let stops = downtown.compactMap { name in byID[id]?.stops.first { $0.name == name }?.point }
+            expect(stops.count == 4 && zip(stops, stops.dropFirst()).allSatisfy { distance($0, $1) >= 34 },
+                   "[spacing] \(id) downtown stations are crowded")
+        }
+    }
+
+    // South of the county line the hand-drawn southern termini bend the grid.
+    private static func checkProjection() {
+        for lat in stride(from: 37.72, through: 37.80, by: 0.01) {
+            var previous = -CGFloat.infinity
+            for lon in stride(from: -122.514, through: -122.383, by: 0.004) {
+                let next = Schematic.project(lat: lat, lon: lon).x
+                expect(next > previous, "[projection] x is not monotone at \(lat), \(lon)")
+                previous = next
+            }
+        }
+        for lon in [-122.50, -122.47, -122.45, -122.43, -122.41, -122.39] {
+            var previous = CGFloat.infinity
+            for lat in stride(from: 37.68, through: 37.83, by: 0.004) {
+                let next = Schematic.project(lat: lat, lon: lon).y
+                expect(next < previous, "[projection] y is not monotone at \(lat), \(lon)")
+                previous = next
+            }
+        }
+    }
+
     private static func pathLength(_ path: [CGPoint]) -> CGFloat {
         zip(path, path.dropFirst()).reduce(0) { $0 + distance($1.0, $1.1) }
     }
@@ -177,11 +234,11 @@ struct MapTests {
         })
         // Signed offset normal to each diagonal corridor, sampled mid-corridor.
         var marketOffsets = Dictionary(uniqueKeysWithValues: metro.map { ($0, CGFloat.zero) })
-        marketOffsets["F"] = -11
-        marketOffsets["BART"] = 11
-        checkOffsets(marketOffsets, byID, at: point(300, 268), name: "Market", label: label)
-        checkOffsets(["K": 0, "L": 0, "M": 0], byID, at: point(158.5, 428.5), name: "Twin Peaks tunnel", label: label)
-        checkOffsets(["K": 0, "M": 0], byID, at: point(121.5, 465.5), name: "Sloat approach", label: label)
+        marketOffsets["F"] = -22
+        marketOffsets["BART"] = 22
+        checkOffsets(marketOffsets, byID, at: point(442, 268), name: "Market", label: label)
+        checkOffsets(["K": 0, "L": 0, "M": 0], byID, at: point(245, 465), name: "Twin Peaks tunnel", label: label)
+        checkOffsets(["K": 0, "M": 0], byID, at: point(168, 542), name: "Sloat approach", label: label)
     }
 
     private static func checkGeometry(_ track: Track, label: String) {
@@ -196,8 +253,9 @@ struct MapTests {
         expect(all.allSatisfy { $0.x.isFinite && $0.y.isFinite }, "\(tag) non-finite point")
         let xs = all.map(\.x), ys = all.map(\.y)
         // Not clipped (the viewport fits content bounds), but outside the artwork contract.
-        if xs.min()! < 0 || xs.max()! > 420 || ys.min()! < 0 || ys.max()! > 750 {
-            notes.insert("\(id): leaves 420x750 artwork, x \(fmt(xs.min()!))...\(fmt(xs.max()!)), y \(fmt(ys.min()!))...\(fmt(ys.max()!))")
+        let size = Schematic.artworkSize
+        if xs.min()! < 0 || xs.max()! > size.width || ys.min()! < 0 || ys.max()! > size.height {
+            notes.insert("\(id): leaves the artwork, x \(fmt(xs.min()!))...\(fmt(xs.max()!)), y \(fmt(ys.min()!))...\(fmt(ys.max()!))")
         }
 
         // Endpoints: terminal dots sit on the path ends, oriented like pattern zero.
@@ -240,9 +298,9 @@ struct MapTests {
     // North–south on Fillmore, south to 16th Street, then east to Mission Bay.
     private static func checkBend(_ track: Track, label: String) {
         let path = track.points
-        let north = nearestPoint(to: point(214, 200), on: path).distance
-        let corner = nearestPoint(to: point(228, 387), on: path).distance
-        let east = nearestPoint(to: point(300, 392), on: path).distance
+        let north = nearestPoint(to: point(310, 250), on: path).distance
+        let corner = nearestPoint(to: point(310, 462), on: path).distance
+        let east = nearestPoint(to: point(440, 462), on: path).distance
         expect(north < 1 && corner < 8 && east < 1,
                "[\(label)] 22: major bend lost (distances \(fmt(north)), \(fmt(corner)), \(fmt(east)))")
     }

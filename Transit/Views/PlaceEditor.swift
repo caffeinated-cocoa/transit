@@ -25,7 +25,7 @@ struct PlaceEditor: View {
                         ForEach(search.results, id: \.self) { result in
                             Button {
                                 search.choose(result) { coordinate, suggestedName in
-                                    guard search.isInSanFrancisco(coordinate) else {
+                                    guard isInSanFrancisco(coordinate) else {
                                         search.outsideSanFrancisco = true
                                         return
                                     }
@@ -79,6 +79,12 @@ struct PlaceEditor: View {
                         systemImage: "mappin.and.ellipse",
                         description: Text("Search for an address or place.")
                     )
+                }
+                if search.query.isEmpty {
+                    Section {
+                        ContactCardButton { found, _ in places.replaceByIcon(found) }
+                            .frame(maxWidth: .infinity)
+                    }
                 }
                 if search.outsideSanFrancisco {
                     Text("That result is outside San Francisco. Try a nearby address.")
@@ -207,10 +213,5 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency MKL
                 self?.results = []
             }
         }
-    }
-
-    func isInSanFrancisco(_ coordinate: CLLocationCoordinate2D) -> Bool {
-        (37.69...37.815).contains(coordinate.latitude)
-            && (-122.525 ... -122.35).contains(coordinate.longitude)
     }
 }

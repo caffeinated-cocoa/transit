@@ -117,12 +117,21 @@ struct Marker: Identifiable {
     let angle: CGFloat // radians, zero = facing right, positive clockwise
     let destination: String
     var role = Role.normal
+    /// Time until it reaches the rider's stop, for vehicles still on the way.
+    var arrival: Arrival?
+
+    struct Arrival: Equatable {
+        let minutes: Int
+        /// Worked out from distance because the feed has no time for the stop.
+        let estimated: Bool
+    }
 
     enum Role {
-        /// No rider position is known, so every vehicle looks the same.
+        /// Any other vehicle on the selected line.
         case normal
         /// The next one to reach the rider in its direction.
         case next
+        /// No rider position or selected line is known.
         case other
     }
 }

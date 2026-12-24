@@ -176,7 +176,7 @@ struct NetworkEditor: View {
                         Button("About and notices") { showingNotices = true }
                             .foregroundStyle(.secondary)
                     } footer: {
-                        Text("No location access needed. Places are saved on this device.")
+                        Text("Places are saved on this device.")
                     }
                 }
             }
@@ -200,20 +200,28 @@ struct NetworkEditor: View {
                 PlaceEditor(places: $savedPlaces)
             }
             .sheet(isPresented: $showingNotices) {
-                NavigationStack {
-                    ScrollView {
-                        Text(noticesText)
-                            .font(.footnote)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                    }
-                    .navigationTitle("Notices")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showingNotices = false }
-                        }
-                    }
+                NoticesView()
+            }
+        }
+    }
+}
+
+struct NoticesView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(noticesText)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Notices")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
@@ -227,5 +235,4 @@ struct NetworkEditor: View {
         }
         return text
     }
-
 }

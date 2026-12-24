@@ -41,3 +41,5 @@ Muni and regional transit information attribution: 511.org.
 
 The generated network is a derived, simplified selection of GTFS routes,
 stops, and shapes. Refer to each source provider's terms for reuse conditions.
+Parks: City and County of San Francisco, DataSF, Recreation and Parks
+Properties (https://data.sf.gov/d/gtr9-ntp6), public domain.

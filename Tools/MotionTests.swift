@@ -182,15 +182,56 @@ struct MotionTests {
             fix("far", lon: 0.0002), fix("near", lon: 0.0008), fix("passed", lon: 0.0014),
             fix("back", lon: 0.0016, bearing: 270), fix("gone", lon: 0.0004, bearing: 270),
         ], at: start)
-        func roles(_ focus: Motion.Focus?) -> [String: Marker.Role] {
-            Dictionary(uniqueKeysWithValues: motion.markers(at: start, demo: false, focus: focus)
+        func roles(_ focus: Motion.Focus?, selected: String? = nil) -> [String: Marker.Role] {
+            Dictionary(uniqueKeysWithValues: motion.markers(at: start, demo: false, focus: focus, selected: selected)
                 .map { (String($0.id.dropFirst(3)), $0.role) })
         }
         precondition(roles(motion.focus(lat: 0, lon: 0.001)) ==
-                     ["far": .other, "near": .next, "passed": .other, "back": .next, "gone": .other],
-                     "Choose the closest vehicle still approaching, once per direction")
-        precondition(roles(motion.focus(lat: 1, lon: 1)).values.allSatisfy { $0 == .other }, "Ignore distant routes")
-        precondition(roles(nil).values.allSatisfy { $0 == .normal })
+                     ["near": .next, "back": .next],
+                     "Show only the closest vehicle still approaching, once per direction")
+        precondition(roles(motion.focus(lat: 0, lon: 0.001), selected: "14") ==
+                     ["far": .normal, "near": .next, "passed": .normal, "back": .next, "gone": .normal],
+                     "Show a whole line once it is selected")
+        precondition(roles(motion.focus(lat: 0, lon: 0.001), selected: "22").isEmpty)
+        let distant = motion.focus(lat: 1, lon: 1)
+        precondition(distant.near.isEmpty && roles(distant).count == 5 && roles(distant).values.allSatisfy { $0 == .other },
+                     "Show every vehicle when no line is near")
+        var pair = Motion(tracks: [track(), distantTrack()])
+        pair.update([fix("near", lon: 0.0008), fix("away", line: "99", lat: 0.05, lon: 0.0008)], at: start)
+        let here = pair.focus(lat: 0, lon: 0.001)
+        precondition(here.near == ["14"])
+        precondition(pair.markers(at: start, demo: false, focus: here).map(\.line.id) == ["14"],
+                     "Leave distant lines empty while another line is near")
+        precondition(pair.markers(at: start, demo: false, focus: here, selected: "99").map(\.line.id) == ["99"],
+                     "Show a distant line's vehicles once it is selected")
+        // About 1.3 km north of the line: too far to become near, close enough to stay near.
+        precondition(motion.focus(lat: 0.0117, lon: 0.001).near.isEmpty)
+        precondition(motion.focus(lat: 0.0117, lon: 0.001, keeping: ["14"]).near == ["14"])
+        precondition(roles(nil).count == 5 && roles(nil).values.allSatisfy { $0 == .other })
+
+        var timed = Motion(tracks: [track()])
+        timed.update([
+            VehicleObservation(id: "due", line: "14", lat: 0, lon: 0.0005, destination: "", bearing: 90, timestamp: start,
+                               predictions: ["middle": start.addingTimeInterval(200)]),
+            fix("guess", lon: 0.002, bearing: 180),
+        ], at: start)
+        let arrivals = timed.markers(at: start, demo: false, focus: timed.focus(lat: 0, lon: 0.001)).compactMap(\.arrival)
+        precondition(arrivals.contains(.init(minutes: 3, estimated: false)), "Use the predicted time at the rider's stop")
+        precondition(arrivals.contains { $0.estimated }, "Fall back to distance, and say so")
+    }
+
+    /// About 5.5 km north of `track()`.
+    private static func distantTrack() -> Track {
+        let stops = [0.0, 0.002].map { Stop(id: "away\($0)", name: "Away \($0)", lat: 0.05, lon: $0) }
+        let shape = [[0.05, 0], [0.05, 0.002]]
+        let line = Line(id: "99", name: "99", mode: "bus", patterns: [
+            Pattern(destination: "East", stops: stops, shape: shape),
+            Pattern(destination: "West", stops: stops.reversed(), shape: shape.reversed()),
+        ])
+        return Track(line: line, vertices: [.zero, CGPoint(x: 100, y: 0)], stops: [
+            MapStop(name: stops[0].name, point: .zero, kind: .terminal),
+            MapStop(name: stops[1].name, point: CGPoint(x: 100, y: 0), kind: .terminal),
+        ])
     }
 
     private static func metroTrack(_ id: String, mode: String, firstID: String) -> Track {

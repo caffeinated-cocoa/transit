@@ -70,95 +70,262 @@ func simplify(_ vertices: [CGPoint], tolerance: CGFloat) -> [CGPoint] {
     return retained.sorted().map { vertices[$0] }
 }
 
-extension Schematic {
-    static let market = points([(192, 376), (355, 213)])
+// Rounds each corner of a hand-drawn outline with a short curve. Unlike a
+// spline it never overshoots, however uneven the spacing of the points.
+func soften(_ vertices: [CGPoint], radius: CGFloat = 28, closed: Bool = false) -> [CGPoint] {
+    guard vertices.count > 2 else { return vertices }
+    var result: [CGPoint] = []
+    for index in vertices.indices {
+        let corner = vertices[index]
+        if !closed, index == 0 || index == vertices.count - 1 {
+            result.append(corner)
+            continue
+        }
+        func toward(_ other: CGPoint) -> CGPoint {
+            let length = distance(corner, other)
+            guard length > 0 else { return corner }
+            let t = min(radius, length * 0.45) / length
+            return point(corner.x + (other.x - corner.x) * t, corner.y + (other.y - corner.y) * t)
+        }
+        let start = toward(vertices[(index + vertices.count - 1) % vertices.count])
+        let end = toward(vertices[(index + 1) % vertices.count])
+        for step in 0...5 {
+            let t = CGFloat(step) / 5, u = 1 - t
+            result.append(point(u * u * start.x + 2 * u * t * corner.x + t * t * end.x,
+                                u * u * start.y + 2 * u * t * corner.y + t * t * end.y))
+        }
+    }
+    return result
+}
 
-    static let coast = points([
-        (17, 654), (15, 617), (16, 573), (14, 531), (15, 483), (14, 442),
-        (14, 404), (15, 363), (16, 327), (15, 284), (18, 257), (16, 236),
-        (23, 218), (36, 208), (53, 206), (66, 193), (69, 177), (81, 169),
-        (94, 169), (107, 153), (112, 132), (114, 116), (127, 108), (134, 90),
-        (144, 82), (148, 61), (157, 52), (168, 55), (171, 69), (186, 72),
-        (195, 79), (217, 76), (229, 70), (240, 71), (246, 82), (254, 83),
-        (257, 73), (265, 73), (266, 63), (275, 63), (276, 77), (289, 77),
-        (290, 67), (307, 68), (307, 81), (316, 84), (323, 94), (331, 97),
-        (333, 113), (340, 126), (345, 126), (351, 143), (346, 145), (354, 162),
-        (361, 175), (369, 185), (374, 197), (368, 200), (376, 214), (384, 222),
-        (378, 231), (383, 247), (394, 257), (389, 268), (393, 284), (397, 288),
-        (393, 302), (382, 311), (363, 311), (347, 316), (349, 322), (372, 321),
-        (390, 317), (398, 328), (402, 361), (396, 381), (394, 401), (403, 421),
-        (399, 437), (378, 449), (382, 460), (397, 460), (409, 473), (413, 491),
-        (404, 503), (385, 516), (385, 526), (397, 530), (405, 544), (399, 557),
-        (388, 564), (371, 568), (363, 584), (348, 591), (346, 607), (355, 624),
-        (351, 642), (343, 661), (330, 680), (308, 693), (277, 696), (247, 697),
-        (221, 702), (181, 698), (144, 695), (115, 693), (87, 689), (59, 680),
-        (35, 668), (17, 654),
+struct Street {
+    let name: String
+    let points: [CGPoint]
+    let major: Bool
+
+    init(_ name: String, _ coordinates: [(CGFloat, CGFloat)], major: Bool = false) {
+        self.name = name
+        points = coordinates.map { CGPoint(x: $0.0, y: $0.1) }
+        self.major = major
+    }
+}
+
+extension Schematic {
+    /// Faint orientation streets. Where a curated line runs along one, the
+    /// street is that line's own geometry. They never depend on the selection.
+    static let streets: [Street] = [
+        Street("Market St", [(250, 460), (515, 195)], major: true),
+        Street("Geary Blvd", [(40, 250), (460, 250)], major: true),
+        Street("Divisadero St", [(269, 182), (269, 392)], major: true),
+        Street("Castro St", [(269, 392), (269, 535)]),
+        Street("Van Ness Ave", [(380, 125), (380, 330)], major: true),
+        Street("19th Ave", [(120, 398), (120, 650)], major: true),
+        Street("The Embarcadero", [(370, 95), (475, 95), (556, 176), (556, 300), (508, 348)]),
+        Street("3rd St", [(505, 300), (545, 340), (545, 500), (520, 525), (520, 590), (470, 640), (470, 682)]),
+        Street("16th St", [(250, 462), (525, 462)]),
+        Street("Fillmore St", [(310, 135), (310, 320)]),
+        Street("Church St", [(345, 368), (345, 580)]),
+        Street("Haight St", [(196, 300), (380, 300)]),
+        Street("Judah St", [(48, 428), (188, 428)]),
+        Street("Taraval St", [(50, 534), (176, 534)]),
+        Street("Ocean Ave", [(146, 564), (172, 590), (255, 590), (265, 600)]),
+        Street("Geneva Ave", [(265, 606), (394, 606)]),
+        Street("Columbus Ave", [(470, 198), (390, 118)]),
+        Street("Lombard St", [(236, 165), (420, 165)]),
+    ]
+
+    /// The city and the peninsula below it, down around the foot of the bay.
+    /// San Francisco's own shore is drawn point for point.
+    static let coast: [CGPoint] = oceanShore + citysShore + bayShore
+
+    /// Santa Cruz north past Half Moon Bay and Pacifica.
+    private static let oceanShore = soften(points([
+        (4000, 8000), (2200, 4600), (1150, 2750), (760, 2320), (420, 2080), (250, 1800),
+        (150, 1610), (92, 1460), (50, 1330), (34, 1200), (4, 1105), (14, 1048), (30, 1010),
+        (6, 978), (-34, 992), (-30, 950), (-6, 900), (-14, 862), (16, 832), (40, 806),
+        (22, 786), (16, 752), (30, 712), (30, 660),
+    ]), radius: 24)
+
+    private static let citysShore = points([
+        (26, 560), (28, 440), (26, 340), (32, 262),
+        (30, 232), (44, 214), (72, 210), (96, 218), (112, 196), (130, 168),
+        (146, 128), (160, 104), (176, 96), (192, 108), (226, 116), (270, 112),
+        (296, 100), (318, 104), (332, 88), (352, 72), (400, 68), (446, 76),
+        (478, 84), (500, 96), (532, 128), (540, 154), (558, 172), (562, 200),
+        (574, 222), (574, 292), (586, 318), (572, 338), (560, 348), (553, 353),
+        (553, 359), (566, 361), (568, 374), (562, 430), (572, 460), (594, 468),
+        (592, 476), (582, 478), (594, 486), (590, 498), (564, 503), (562, 516),
+        (553, 524), (553, 531), (568, 533), (604, 548), (610, 560), (594, 568),
+        (606, 584), (594, 596), (576, 586), (556, 592), (560, 622), (526, 642),
+        (556, 648), (568, 662), (550, 672), (532, 666), (516, 672),
     ])
 
-    static let parks = [
-        Park(name: "Presidio", points: points([
-            (88, 166), (107, 153), (112, 128), (118, 116), (130, 112), (139, 92),
-            (149, 84), (155, 65), (166, 68), (176, 82), (184, 87), (173, 122),
-            (165, 136), (159, 166), (145, 183), (128, 193), (109, 189), (105, 174),
-        ])),
-        Park(name: "Lands End", points: points([
-            (21, 222), (38, 211), (55, 212), (68, 200), (81, 199), (89, 213),
-            (74, 223), (54, 224), (39, 244), (22, 241),
-        ])),
-        Park(name: "Golden Gate Park", points: points([
-            (23, 269), (135, 270), (152, 278), (175, 278), (174, 315), (148, 315),
-            (134, 326), (22, 326),
-        ])),
-        Park(name: "Panhandle", points: points([(173, 295), (204, 295), (204, 303), (173, 303)])),
-        Park(name: "Dolores Park", points: points([(220, 401), (237, 401), (239, 419), (220, 419)])),
-        Park(name: "Twin Peaks", points: points([
-            (168, 377), (178, 379), (182, 399), (175, 409), (164, 406), (158, 394),
-        ])),
-        Park(name: "Glen Canyon Park", points: points([
-            (193, 464), (201, 475), (202, 492), (218, 505), (211, 518),
-            (197, 507), (187, 483), (188, 470),
-        ])),
-        Park(name: "Lake Merced", points: points([
-            (55, 532), (67, 542), (72, 553), (64, 563), (55, 568), (59, 579),
-            (66, 590), (63, 610), (53, 624), (43, 622), (37, 606), (43, 590),
-            (46, 575), (40, 562), (43, 549),
-        ])),
-        Park(name: "McLaren Park", points: points([
-            (229, 550), (255, 534), (278, 542), (291, 558), (287, 580),
-            (272, 594), (246, 590), (225, 578), (216, 563),
-        ])),
+    /// Brisbane, SFO, round the foot of the bay and back up to Hayward, then
+    /// inland. It shares a straight stretch of that shore with the East Bay.
+    private static let bayShore = soften(points([
+        (516, 672), (528, 716), (508, 744), (522, 776), (548, 794), (594, 806), (610, 836),
+        (586, 848), (598, 872), (556, 882), (548, 912), (574, 938), (606, 950), (596, 978),
+        (612, 1012), (640, 1040), (632, 1068), (662, 1100), (668, 1150), (696, 1180),
+        (700, 1222), (732, 1262), (736, 1300), (764, 1338), (778, 1384), (794, 1430),
+        (814, 1442), (832, 1424), (836, 1386), (858, 1330), (868, 1260), (846, 1200),
+        (832, 1120), (800, 1060), (769, 846),
+    ]), radius: 22) + points([(900, 830), (9000, 860), (9000, 9000)])
+
+    /// The East Bay's inland edge where it overlaps the south, which is painted over.
+    static let landSeam = points([(786, 945), (900, 950), (9000, 1000)])
+
+    /// Marin and the north bay, from Point Reyes to the Carquinez Strait.
+    static let marin = soften(points([
+        (-9000, -9000), (-9000, -6500), (-3000, -2400), (-1500, -1350), (-950, -940),
+        (-700, -720), (-590, -560), (-540, -430), (-500, -330), (-540, -236), (-508, -214),
+        (-450, -246), (-386, -252), (-346, -232), (-322, -264), (-270, -196), (-222, -96),
+        (-204, -78), (-176, -92), (-132, -82), (-84, -48), (-34, -14), (8, 24), (28, 62),
+        (50, 46), (82, 42), (108, 50), (128, 40), (132, 20), (154, 6), (158, -16), (140, -36),
+        (108, -62), (120, -80), (152, -62), (188, -44), (228, -26), (262, 2), (282, -6),
+        (268, -36), (236, -56), (210, -86), (226, -108), (212, -130), (236, -146), (290, -158),
+        (298, -172), (258, -184), (246, -204), (272, -228), (318, -240), (324, -262),
+        (284, -272), (262, -304), (270, -350), (250, -398), (268, -452), (300, -494),
+        (360, -502), (392, -530), (426, -500), (488, -508), (548, -476), (590, -442),
+        (660, -424), (760, -446), (900, -420), (1100, -448), (1500, -436), (2500, -498),
+        (9000, -658), (9000, -9000),
+    ]), radius: 30, closed: true)
+
+    /// Carquinez to Hayward. The Bay Bridge lands near (650, 160).
+    static let eastBay = soften(points([
+        (9000, -650), (2500, -488), (1500, -421), (1100, -418), (900, -386), (760, -408),
+        (660, -388), (592, -366), (560, -330), (528, -334), (530, -296), (562, -262),
+        (548, -226), (504, -216), (478, -184), (496, -160), (524, -176), (548, -146),
+        (556, -112), (598, -104), (628, -68), (640, -20), (616, -4), (642, 14), (652, 62),
+        (636, 104), (650, 120), (634, 144), (648, 176), (640, 204), (664, 220), (690, 254),
+        (718, 292), (734, 340), (724, 368), (690, 372), (652, 388), (646, 424), (672, 446),
+        (700, 436), (710, 468), (694, 510), (712, 580), (738, 640), (728, 668), (752, 730),
+        (783, 945),
+    ]), radius: 24) + points([(900, 950), (9000, 1000)])
+
+    static let islands: [[CGPoint]] = [
+        // Alcatraz, Yerba Buena and Treasure Island.
+        points([(428, 42), (436, 36), (450, 38), (456, 45), (446, 50), (433, 49)]),
+        points([(590, 186), (602, 176), (616, 180), (620, 196), (608, 208), (594, 202)]),
+        points([(586, 136), (608, 130), (616, 170), (596, 176)]),
+        // Angel Island and Alameda.
+        soften(points([
+            (318, -52), (342, -66), (364, -56), (380, -36), (370, -14), (346, -8),
+            (336, -20), (318, -18), (308, -34),
+        ]), radius: 12, closed: true),
+        soften(points([
+            (622, 234), (640, 224), (668, 250), (698, 290), (716, 338), (712, 356),
+            (684, 356), (664, 340), (640, 344), (634, 318), (648, 300), (626, 270),
+        ]), radius: 14, closed: true),
     ]
+
+    /// Dashed line between San Francisco and the peninsula.
+    static let countyLine = points([(30, 682), (517, 682)])
+
+    static let parks = [
+        // The Golden Gate shore, Lyon Street, West Pacific and Lake Street.
+        Park(name: "Presidio", points: soften(points([
+            (116, 197), (133, 170), (149, 131), (163, 108), (176, 101), (191, 112),
+            (210, 119), (232, 122), (246, 128), (242, 144), (246, 154), (246, 198),
+            (204, 198), (200, 214), (152, 214), (142, 202), (130, 196), (122, 204),
+        ]), radius: 9, closed: true)),
+        // Lincoln Park and the cliffs.
+        Park(name: "Lands End", points: soften(points([
+            (33, 232), (45, 217), (60, 214), (74, 213), (95, 220), (102, 228), (96, 247),
+            (76, 247), (70, 232), (56, 229), (44, 236), (34, 242),
+        ]), radius: 8, closed: true)),
+        // The park's edges really are straight, the Panhandle included.
+        Park(name: "Golden Gate Park", points: soften(points([
+            (34, 340), (212, 340), (212, 350), (244, 350), (244, 361), (212, 361),
+            (212, 388), (34, 388),
+        ]), radius: 4, closed: true)),
+        block("Dolores Park", x: 351, y: 478, width: 22, height: 34, radius: 4),
+    ] + surveyedParks()
+
+    private static func block(
+        _ name: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, radius: CGFloat
+    ) -> Park {
+        Park(name: name, points: soften(points([
+            (x, y), (x + width, y), (x + width, y + height), (x, y + height),
+        ]), radius: radius, closed: true))
+    }
+
+    static let lakeMerced = points([
+        (64, 604), (80, 612), (90, 628), (80, 640), (68, 644), (76, 658),
+        (86, 662), (82, 674), (62, 676), (48, 662), (54, 640), (46, 620), (52, 608),
+    ])
+
+    /// City park outlines compiled by `Tools/parks.py`, bent to fit the diagram.
+    private static func surveyedParks() -> [Park] {
+        struct Source: Decodable {
+            let name: String
+            let outlines: [[[Double]]]
+        }
+        guard let url = Bundle.main.url(forResource: "parks", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let sources = try? JSONDecoder().decode([Source].self, from: data) else { return [] }
+        // The two drawn by hand above keep their straight edges.
+        let drawn: Set = ["Golden Gate Park", "Dolores Park"]
+        // Nudges that keep a surveyed outline clear of the diagram's lines.
+        let nudges: [String: CGVector] = [
+            "Bernal Hill": CGVector(dx: 22, dy: 0), "Glen Canyon Park": CGVector(dx: -42, dy: -6),
+            "Buena Vista Park": CGVector(dx: -5, dy: -31), "Lake Merced Park": CGVector(dx: -17, dy: 0),
+        ]
+        return sources.filter { !drawn.contains($0.name) }.flatMap { source in
+            let nudge = nudges[source.name] ?? .zero
+            let outlines = source.outlines.map { outline in
+                outline.map { vertex -> CGPoint in
+                    let projected = project(lat: vertex[0], lon: vertex[1])
+                    return point(projected.x + nudge.dx, projected.y + nudge.dy)
+                }
+            }
+            // Leave out the scraps around a park's main body.
+            func extent(_ outline: [CGPoint]) -> CGFloat {
+                let xs = outline.map(\.x), ys = outline.map(\.y)
+                return max((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
+            }
+            let largest = outlines.map(extent).max() ?? 0
+            return outlines.filter { extent($0) >= largest * 0.5 }.map { Park(name: source.name, points: $0) }
+        }
+    }
 
     static let neighborhoods = [
-        MapLabel(name: "MARINA", point: point(234, 107)),
-        MapLabel(name: "RICHMOND", point: point(103, 236)),
-        MapLabel(name: "PACIFIC HEIGHTS", point: point(252, 151)),
-        MapLabel(name: "NOB HILL", point: point(266, 214)),
-        MapLabel(name: "SUNSET", point: point(98, 424)),
-        MapLabel(name: "SOMA", point: point(319, 322)),
-        MapLabel(name: "MISSION", point: point(309, 431)),
-        MapLabel(name: "POTRERO HILL", point: point(341, 462)),
-        MapLabel(name: "BERNAL HEIGHTS", point: point(287, 477)),
-        MapLabel(name: "PARKSIDE", point: point(70, 450)),
-        MapLabel(name: "BAYVIEW", point: point(355, 545)),
-        MapLabel(name: "EXCELSIOR", point: point(248, 608)),
+        MapLabel(name: "MARINA", point: point(344, 132)),
+        MapLabel(name: "RICHMOND", point: point(112, 292)),
+        MapLabel(name: "PRESIDIO", point: point(188, 160)),
+        MapLabel(name: "GOLDEN GATE PARK", point: point(104, 369)),
+        MapLabel(name: "PACIFIC HEIGHTS", point: point(214, 236)),
+        MapLabel(name: "NOB HILL", point: point(408, 190)),
+        MapLabel(name: "SUNSET", point: point(112, 478)),
+        MapLabel(name: "SOMA", point: point(464, 368)),
+        MapLabel(name: "MISSION", point: point(460, 432)),
+        MapLabel(name: "POTRERO HILL", point: point(503, 486)),
+        MapLabel(name: "BAYVIEW", point: point(550, 535)),
     ]
 
+    /// A few sights, and no more.
     static let landmarks = [
-        MapLabel(name: "Golden Gate", point: point(154, 44), icon: "water.waves"),
-        MapLabel(name: "Presidio", point: point(142, 151), icon: "tree"),
-        MapLabel(name: "Golden Gate Park", point: point(99, 298), icon: "tree"),
-        MapLabel(name: "Ferry Building", point: point(380, 205), icon: "ferry"),
-        MapLabel(name: "Oracle Park", point: point(389, 295), icon: "baseball"),
-        MapLabel(name: "Twin Peaks", point: point(162, 393), icon: "mountain.2"),
-        MapLabel(name: "Lake Merced", point: point(51, 581), icon: "water.waves"),
-        MapLabel(name: "McLaren Park", point: point(251, 565), icon: "tree"),
+        MapLabel(name: "Alcatraz", point: point(442, 54)),
+        MapLabel(name: "Palace of Fine Arts", point: point(281, 146), icon: "building.columns.fill"),
+        MapLabel(name: "Coit Tower", point: point(430, 130), icon: "binoculars.fill"),
+        MapLabel(name: "Ferry Building", point: point(552, 196), icon: "ferry.fill"),
+        MapLabel(name: "Oracle Park", point: point(574, 330), icon: "baseball.fill"),
+        MapLabel(name: "Sutro Baths", point: point(58, 230), icon: "water.waves"),
+        MapLabel(name: "Conservatory of Flowers", point: point(184, 362), icon: "camera.macro"),
+        MapLabel(name: "Twin Peaks", point: point(248, 506), icon: "mountain.2.fill"),
+        // The east side.
+        MapLabel(name: "Vermont St", point: point(478, 518),
+                 icon: "point.bottomleft.forward.to.point.topright.scurvepath.fill"),
+        MapLabel(name: "Pier 70", point: point(573, 485), icon: "hammer.fill"),
+        MapLabel(name: "Bernal Hill", point: point(429, 559), icon: "dog.fill"),
+        MapLabel(name: "Heron’s Head", point: point(586, 553), icon: "bird.fill"),
+        MapLabel(name: "McLaren Park", point: point(405, 642), icon: "music.note"),
+        MapLabel(name: "Candlestick", point: point(534, 652), icon: "wind"),
     ]
 
-    // A monotone base grid creates the portrait aspect; nearby surveyed
+    // A monotone base grid gives the overall shape; nearby surveyed
     // references pull it toward the hand-drawn route and station locations.
     static func project(lat: Double, lon: Double) -> CGPoint {
-        guard lat.isFinite, lon.isFinite else { return point(210, 375) }
+        guard lat.isFinite, lon.isFinite else { return point(330, 370) }
         let base = baseProjection(lat: lat, lon: lon)
         var dx: CGFloat = 0
         var dy: CGFloat = 0
@@ -178,15 +345,16 @@ extension Schematic {
     }
 
     private static let longitudeGrid: [(Double, Double)] = [
-        (-122.515, 13), (-122.509, 29), (-122.475, 94), (-122.459, 159),
-        (-122.447, 181), (-122.435, 207), (-122.429, 231), (-122.419, 262),
-        (-122.408, 303), (-122.397, 345), (-122.389, 378), (-122.382, 400),
+        (-122.515, 30), (-122.509, 48), (-122.494, 100), (-122.475, 142),
+        (-122.459, 215), (-122.447, 252), (-122.435, 290), (-122.429, 338),
+        (-122.419, 398), (-122.408, 455), (-122.397, 505), (-122.389, 545), (-122.382, 580),
     ]
 
     private static let latitudeGrid: [(Double, Double)] = [
-        (37.696, 679), (37.706, 635), (37.721, 554), (37.734, 496),
-        (37.742, 451), (37.752, 427), (37.762, 367), (37.767, 342),
-        (37.775, 310), (37.784, 265), (37.793, 224), (37.802, 103), (37.809, 72),
+        (37.696, 720), (37.706, 682), (37.721, 632), (37.734, 590),
+        (37.742, 555), (37.752, 520), (37.762, 450), (37.767, 385),
+        (37.775, 318), (37.784, 262), (37.793, 205), (37.802, 138), (37.809, 90),
+        (37.832, -20),
     ]
 
     private static func interpolate(_ value: Double, on grid: [(Double, Double)]) -> CGFloat {
@@ -202,37 +370,37 @@ extension Schematic {
 
     private static let referenceCorrections: [(lat: Double, lon: Double, dx: CGFloat, dy: CGFloat)] = {
         let references: [(Double, Double, CGFloat, CGFloat)] = [
-            (37.80713, -122.41732, 270, 87),
-            (37.80259, -122.43668, 214, 92),
-            (37.79272, -122.43303, 202, 167),
-            (37.79481, -122.40808, 294, 193),
-            (37.79313, -122.39643, 345, 223),
-            (37.78879, -122.40213, 324, 244),
-            (37.78430, -122.40782, 303, 265),
-            (37.77924, -122.41422, 282, 286),
-            (37.77523, -122.41934, 259, 309),
-            (37.78440, -122.43281, 214, 237),
-            (37.78337, -122.43941, 187, 242),
-            (37.77133, -122.43698, 187, 303),
-            (37.76733, -122.42932, 231, 337),
-            (37.76268, -122.43529, 207, 361),
-            (37.77627, -122.39417, 350, 300),
-            (37.76850, -122.38918, 378, 365),
-            (37.76518, -122.41975, 275, 392),
-            (37.75242, -122.41852, 275, 451),
-            (37.76036, -122.50901, 29, 376),
-            (37.76223, -122.46669, 136, 376),
-            (37.74817, -122.45919, 160, 425),
-            (37.74139, -122.46553, 132, 455),
-            (37.74311, -122.47544, 103, 472),
-            (37.73699, -122.50541, 27, 519),
-            (37.74101, -122.42267, 248, 500),
-            (37.73409, -122.39093, 375, 481),
-            (37.73327, -122.43356, 225, 515),
-            (37.72181, -122.44742, 181, 555),
-            (37.72134, -122.47518, 88, 566),
-            (37.70626, -122.46892, 103, 635),
-            (37.70897, -122.40511, 315, 648),
+            (37.80713, -122.41732, 370, 95),
+            (37.80259, -122.43668, 310, 135),
+            (37.79272, -122.43303, 310, 205),
+            (37.79481, -122.40808, 432, 182),
+            (37.79313, -122.39643, 505, 205),
+            (37.78879, -122.40213, 480, 230),
+            (37.78430, -122.40782, 455, 255),
+            (37.77924, -122.41422, 430, 280),
+            (37.77523, -122.41934, 392, 314),
+            (37.78440, -122.43281, 310, 265),
+            (37.78337, -122.43941, 269, 272),
+            (37.77133, -122.43698, 269, 330),
+            (37.76733, -122.42932, 350, 360),
+            (37.76268, -122.43529, 285, 425),
+            (37.77627, -122.39417, 515, 340),
+            (37.76850, -122.38918, 545, 425),
+            (37.76518, -122.41975, 400, 462),
+            (37.75242, -122.41852, 400, 520),
+            (37.76036, -122.50901, 48, 428),
+            (37.76223, -122.46669, 180, 428),
+            (37.74817, -122.45919, 225, 485),
+            (37.74139, -122.46553, 190, 520),
+            (37.74311, -122.47544, 138, 534),
+            (37.73699, -122.50541, 50, 590),
+            (37.74101, -122.42267, 345, 580),
+            (37.73409, -122.39093, 520, 560),
+            (37.73327, -122.43356, 342, 600),
+            (37.72181, -122.44742, 298, 630),
+            (37.72134, -122.47518, 120, 638),
+            (37.70626, -122.46892, 266, 694),
+            (37.70897, -122.40511, 470, 682),
         ]
         return references.map { lat, lon, x, y in
             let origin = baseProjection(lat: lat, lon: lon)
