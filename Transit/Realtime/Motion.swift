@@ -3,11 +3,15 @@ import Foundation
 struct Motion {
     private static let freshness: TimeInterval = 120
     private static let futureTolerance: TimeInterval = 15
-    private static let coastHorizon: TimeInterval = 45
-    private static let predictionHorizon: TimeInterval = 75
+    private static let coastHorizon: TimeInterval = 90
+    private static let predictionHorizon: TimeInterval = 120
     /// Station times stay useful longer than a single position does.
     private static let trainFreshness: TimeInterval = 420
     private static let trainSpeed = 15.0
+    /// A vehicle counts as approaching until it is this far past the stop.
+    private static let passedMargin = 15.0
+    /// How much closer another vehicle must be to take over as the next one.
+    private static let switchMargin = 40.0
 
     private struct Region {
         let lat: Double
@@ -124,32 +128,33 @@ struct Motion {
         }
     }
 
-    private struct Fix {
-        let route: Int
-        let direction: Int
-        let timestamp: Date
-        let received: Date
+    /// What one report says about where its vehicle is over time.
+    private struct Forecast {
         let meters: Double
         let speed: Double
         let horizon: TimeInterval
+        /// How long before the horizon the estimate starts slowing.
+        let braking: TimeInterval
         let limit: Double
-        var offset = 0.0
-        var correctionDuration: TimeInterval = 2.5
+
+        func position(age: TimeInterval) -> Double {
+            let age = min(horizon, max(0, age))
+            let brake = min(braking, horizon)
+            let time = max(0, age - (horizon - brake))
+            let travel = brake > 0 ? speed * (age - time * time / (2 * brake)) : 0
+            return max(meters, min(limit, meters + travel))
+        }
+    }
+
+    private struct Fix {
+        let id: String
+        let route: Int
+        let direction: Int
+        let timestamp: Date
+        let meters: Double
+        let path: MotionTrajectory
         let destination: String
         let predictions: [String: Date]
-
-        func position(at date: Date) -> Double {
-            let age = min(horizon, max(0, date.timeIntervalSince(timestamp)))
-            let brake = min(12, horizon)
-            let brakingTime = max(0, age - (horizon - brake))
-            let travel = speed * (age - brakingTime * brakingTime / (2 * brake))
-            let t = min(1, max(0, date.timeIntervalSince(received) / correctionDuration))
-            let correction = offset * (1 - t * t * (3 - 2 * t))
-            let estimate = min(limit, meters + travel)
-            // A newly reported stop may already be behind the displayed
-            // position. Reconcile it without carrying the marker farther on.
-            return min(limit + max(0, offset), estimate + correction)
-        }
     }
 
     private struct DemoVehicle {
@@ -160,19 +165,27 @@ struct Motion {
     }
 
     private struct Train {
+        let id: String
         let run: TrainRun
         let route: Int
         let direction: Int
         let received: Date
-        /// Blends a revised estimate in instead of jumping to it.
-        var offset = 0.0
+        /// Nil while the run never reaches the map.
+        let path: MotionTrajectory?
+    }
+
+    /// The vehicles last picked as next, so two close ones don't trade places.
+    private final class Memory: @unchecked Sendable {
+        var held: [Int: String] = [:]
     }
 
     private let routes: [Route]
     private let routeByLine: [String: Int]
     private let demoVehicles: [DemoVehicle]
     private var fixes: [String: Fix] = [:]
-    private var orderedIDs: [String] = []
+    /// `fixes` in a stable order, so frames neither sort nor hash.
+    private var ordered: [Fix] = []
+    private let memory = Memory()
     private var trains: [Train] = []
     var retainedTrainCountForTesting: Int { trains.count }
 
@@ -228,31 +241,31 @@ struct Motion {
             let prior = old.flatMap { $0.direction == match.direction ? $0 : nil }
             let motion = Self.forecast(observation, meters: match.meters,
                                        direction: direction, previous: prior, speedLimit: route.speedLimit)
-            var fix = Fix(route: routeIndex, direction: match.direction, timestamp: observation.timestamp,
-                          received: date, meters: match.meters, speed: motion.speed,
-                          horizon: motion.horizon, limit: motion.limit,
-                          destination: observation.destination.isEmpty ? direction.destination : observation.destination,
-                          predictions: observation.predictions)
-            if let prior {
-                let before = prior.position(at: date)
-                let correction = before - fix.position(at: date)
-                if abs(correction) <= 420 {
-                    fix.offset = correction
-                    // Smoothstep's peak rate is 1.5 times its average rate.
-                    fix.correctionDuration = max(2.5, 1.5 * abs(correction) / 12)
-                }
+            let horizonEnd = observation.timestamp.addingTimeInterval(Self.freshness)
+            let age0 = date.timeIntervalSince(observation.timestamp)
+            let limit = motion.limit
+            let path = MotionTrajectory(
+                from: date, duration: horizonEnd.timeIntervalSince(date),
+                previous: prior.flatMap { $0.path.state(at: date) },
+                forward: 900, backward: 300, speedLimit: route.speedLimit,
+                deadband: motion.speed == 0 ? 25 : 0
+            ) { time in
+                (motion.position(age: age0 + time), limit)
             }
-            fixes[id] = fix
+            guard let path else { continue }
+            fixes[id] = Fix(id: id, route: routeIndex, direction: match.direction, timestamp: observation.timestamp,
+                            meters: match.meters, path: path,
+                            destination: observation.destination.isEmpty ? direction.destination : observation.destination,
+                            predictions: observation.predictions)
         }
-        orderedIDs = fixes.keys.sorted()
+        ordered = fixes.keys.sorted().compactMap { fixes[$0] }
     }
 
     /// Replaces every train on one service, "BART" or "CT".
     mutating func update(_ runs: [TrainRun], line: String, at date: Date) {
         let mode = line == "BART" ? "bart" : "train"
         guard let route = routes.firstIndex(where: { $0.line.mode == mode }) else { return }
-        let old = Dictionary(trains.map { ("\($0.run.line):\($0.run.id)", $0) },
-                             uniquingKeysWith: { first, _ in first })
+        let old = Dictionary(trains.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let current = Set(runs.map(\.id))
         let existing = trains
         trains = existing.filter { train in
@@ -265,13 +278,11 @@ struct Motion {
         }
         for run in runs {
             guard let direction = routes[route].directions.firstIndex(where: { $0.pattern == run.directionIndex }) else { continue }
-            var train = Train(run: run, route: route, direction: direction, received: date)
-            if let before = old["\(line):\(run.id)"], before.direction == direction,
-               let shown = position(of: before, at: date), let estimate = position(of: train, at: date),
-               abs(shown - estimate) < 1_500 {
-                train.offset = shown - estimate
-            }
-            trains.append(train)
+            let id = "\(line):\(run.id)"
+            let before = old[id].flatMap { $0.direction == direction ? $0 : nil }
+            let path = trajectory(for: run, route: route, direction: direction, at: date,
+                                  previous: before.flatMap { train in train.path.flatMap { $0.state(at: date) } })
+            trains.append(Train(id: id, run: run, route: route, direction: direction, received: date, path: path))
         }
         trains.sort { $0.run.id < $1.run.id }
     }
@@ -279,41 +290,56 @@ struct Motion {
     /// Meters along the train's direction, or nil while it is off the map.
     private func position(of train: Train, at date: Date) -> Double? {
         guard date.timeIntervalSince(train.received) <= Self.trainFreshness else { return nil }
-        let stops = routes[train.route].directions[train.direction].stops
+        return train.path?.position(at: date)
+    }
+
+    private func trajectory(for run: TrainRun, route: Int, direction: Int, at date: Date,
+                            previous: (meters: Double, speed: Double)?) -> MotionTrajectory? {
+        let stops = routes[route].directions[direction].stops
         guard let origin = stops.first?.meters, let end = stops.last?.meters else { return nil }
-        let calls = train.run.calls.map { call in
+        let calls = run.calls.map { call in
             (call: call, meters: stops.first { $0.stop.station == call.station }?.meters)
         }
-        let meters: Double
-        let next = calls.firstIndex { $0.call.departure > date }
-        let previous = next.map { $0 > 0 ? calls[$0 - 1] : nil } ?? calls.last
-        if let next, let target = calls[next].meters {
-            let wait = calls[next].call.arrival.timeIntervalSince(date)
-            if wait <= 0 {
-                meters = target
+        /// Where the station times alone put the train.
+        func estimate(_ date: Date) -> Double? {
+            let meters: Double
+            let next = calls.firstIndex { $0.call.departure > date }
+            let previous = next.map { $0 > 0 ? calls[$0 - 1] : nil } ?? calls.last
+            if let next, let target = calls[next].meters {
+                let wait = calls[next].call.arrival.timeIntervalSince(date)
+                if wait <= 0 {
+                    meters = target
+                } else if let previous, let from = previous.meters {
+                    let total = calls[next].call.arrival.timeIntervalSince(previous.call.departure)
+                    let t = max(0, min(1, 1 - wait / max(1, total)))
+                    // Pull away and arrive gently without exaggerating it.
+                    meters = from + (target - from) * (t + t * t * (3 - 2 * t)) / 2
+                } else {
+                    // The station before this one is not in the feed. Work back
+                    // from the arrival, never behind the station it came from.
+                    let floor = stops.last { $0.meters < target - 1 }?.meters
+                    guard let floor else { return wait <= 120 && previous == nil || wait <= 15 ? origin : nil }
+                    let estimate = target - wait * Self.trainSpeed
+                    guard estimate > floor - 60 * Self.trainSpeed else { return nil }
+                    meters = max(floor, estimate)
+                }
             } else if let previous, let from = previous.meters {
-                let total = calls[next].call.arrival.timeIntervalSince(previous.call.departure)
-                let t = max(0, min(1, 1 - wait / max(1, total)))
-                // Pull away and arrive gently without exaggerating it.
-                meters = from + (target - from) * (t + t * t * (3 - 2 * t)) / 2
+                // Heading past the edge of the map.
+                meters = from + date.timeIntervalSince(previous.call.departure) * Self.trainSpeed
+                guard meters <= end + 15 * Self.trainSpeed else { return nil }
             } else {
-                // The station before this one is not in the feed. Work back
-                // from the arrival, never behind the station it came from.
-                let floor = stops.last { $0.meters < target - 1 }?.meters
-                guard let floor else { return wait <= 120 && previous == nil || wait <= 15 ? origin : nil }
-                let estimate = target - wait * Self.trainSpeed
-                guard estimate > floor - 60 * Self.trainSpeed else { return nil }
-                meters = max(floor, estimate)
+                return nil
             }
-        } else if let previous, let from = previous.meters {
-            // Heading past the edge of the map.
-            meters = from + date.timeIntervalSince(previous.call.departure) * Self.trainSpeed
-            guard meters <= end + 15 * Self.trainSpeed else { return nil }
-        } else {
-            return nil
+            return min(end, max(origin, meters))
         }
-        let t = max(0, min(1, date.timeIntervalSince(train.received) / 8))
-        return min(end, max(origin, meters + train.offset * (1 - t * t * (3 - 2 * t))))
+        return MotionTrajectory(
+            from: date, duration: Self.trainFreshness, previous: previous,
+            forward: 1_500, backward: 900, speedLimit: routes[route].speedLimit, deadband: 0
+        ) { time in
+            estimate(date.addingTimeInterval(time)).map { meters in
+                (meters, stops.first { $0.meters >= meters - 1 }?.meters ?? end)
+            }
+        }
     }
 
     /// The rider's nearest stop on each route, by direction.
@@ -321,8 +347,19 @@ struct Motion {
         fileprivate struct Pass {
             let stop: Stop
             let meters: Double
+            /// Where J, K, L, M and N compete: inbound at the same stop.
+            let shared: Int?
         }
-        fileprivate let passes: [(forward: Pass?, backward: Pass?)]
+        fileprivate struct Passes {
+            var forward: Pass?
+            var backward: Pass?
+            subscript(isForward: Bool) -> Pass? { isForward ? forward : backward }
+        }
+        /// Within walking distance.
+        fileprivate let passes: [Passes]
+        /// However far away, for a selected line.
+        fileprivate let anywhere: [Passes]
+        fileprivate let sharedCount: Int
         /// Lines within walking distance. Empty when there are none.
         let near: Set<String>
     }
@@ -330,128 +367,188 @@ struct Motion {
     /// Only routes with a stop within about a 15-minute walk have a next vehicle.
     /// Lines in `keeping` stay near a little longer, so they don't flicker at the edge.
     func focus(lat: Double, lon: Double, keeping: Set<String> = []) -> Focus {
-        let passes = routes.map { route -> (forward: Focus.Pass?, backward: Focus.Pass?) in
-            let reach: Double = keeping.contains(route.line.id) ? 1_400 : 1_200
+        var sharedStops: [String: Int] = [:]
+        var passes: [Focus.Passes] = []
+        var anywhere: [Focus.Passes] = []
+        var near: Set<String> = []
+        for route in routes {
+            let reach: Double = keeping.contains(route.line.id) ? 950 : 805 // half a mile, and a little more to stop flicker
             let point = route.region.point(lat: lat, lon: lon)
-            func pass(forward: Bool) -> Focus.Pass? {
-                guard let direction = route.directions.first(where: { $0.alignment.forward == forward }) else { return nil }
+            var walkable = Focus.Passes(), all = Focus.Passes()
+            for forward in [true, false] {
+                guard let direction = route.directions.first(where: { $0.alignment.forward == forward }) else { continue }
                 let distances = direction.stops.map { stop -> Double in
                     let place = route.region.point(lat: stop.stop.lat, lon: stop.stop.lon)
                     return hypot(point.x - place.x, point.y - place.y)
                 }
-                guard let index = distances.indices.min(by: { distances[$0] < distances[$1] }),
-                      distances[index] <= reach else { return nil }
-                return Focus.Pass(stop: direction.stops[index].stop, meters: direction.stops[index].meters)
+                guard let index = distances.indices.min(by: { distances[$0] < distances[$1] }) else { continue }
+                let stop = direction.stops[index]
+                // Inbound means downtown is still ahead. From there on, the
+                // lines no longer go to the same place.
+                let inbound = direction.stops[(index + 1)...].contains { Self.isEmbarcadero($0.stop.name) }
+                var shared: Int?
+                if inbound, ["J", "K", "L", "M", "N"].contains(route.line.id) {
+                    shared = sharedStops[stop.stop.id] ?? sharedStops.count
+                    sharedStops[stop.stop.id] = shared
+                }
+                let pass = Focus.Pass(stop: stop.stop, meters: stop.meters, shared: shared)
+                if forward { all.forward = pass } else { all.backward = pass }
+                if distances[index] <= reach {
+                    if forward { walkable.forward = pass } else { walkable.backward = pass }
+                    near.insert(route.line.id)
+                }
             }
-            return (pass(forward: true), pass(forward: false))
+            passes.append(walkable)
+            anywhere.append(all)
         }
-        let near = zip(routes, passes).filter { $1.forward != nil || $1.backward != nil }.map(\.0.line.id)
-        return Focus(passes: passes, near: Set(near))
+        return Focus(passes: passes, anywhere: anywhere, sharedCount: sharedStops.count, near: near)
     }
 
-    /// With a line selected, every vehicle on it. Otherwise only the next one to
-    /// reach the rider each way on lines within walking distance. Without a rider near
-    /// any line, every vehicle is `.other`.
+    private static func isEmbarcadero(_ name: String) -> Bool {
+        // The waterfront street shares the name; only the station counts.
+        name == "Embarcadero" || name.hasSuffix("Embarcadero Station")
+    }
+
+    /// A selected line shows its next vehicle each way for a rider anywhere, or
+    /// all of them without a rider. Otherwise lines within walking distance show
+    /// their next vehicles, and without any, every vehicle shows and none `isNext`.
     func markers(at date: Date, demo: Bool, focus: Focus? = nil, selected: String? = nil) -> [Marker] {
-        let placed = placements(at: date, demo: demo).filter { selected == nil || $0.marker.line.id == selected }
-        var next: [String: (index: Int, gap: Double)] = [:]
-        var arrivals: [Int: Marker.Arrival] = [:]
-        for (index, vehicle) in placed.enumerated() {
-            guard let pass = focus.flatMap({ vehicle.forward ? $0.passes[vehicle.route].forward : $0.passes[vehicle.route].backward }),
-                  let meters = vehicle.meters, pass.meters - meters >= -1 else { continue }
-            let gap = pass.meters - meters
-            let line = vehicle.marker.line
-            if let time = vehicle.schedule.arrival(at: pass.stop, after: date) {
-                arrivals[index] = .init(minutes: Int(time.timeIntervalSince(date) / 60), estimated: false)
-            } else {
-                // Typical speeds including stops, in meters per second.
-                let pace: Double = ["bus": 3.5, "metro": 6, "bart": 14, "train": 14][line.mode] ?? 3
-                arrivals[index] = .init(minutes: Int(gap / pace / 60), estimated: true)
+        guard let focus, selected != nil || !focus.near.isEmpty else {
+            var markers: [Marker] = []
+            markers.reserveCapacity(demo ? demoVehicles.count : trains.count + ordered.count)
+            forEachVehicle(at: date, demo: demo, line: selected) { vehicle in
+                markers.append(marker(for: vehicle))
             }
-            // Metro lines boarding at the same platform compete for one place.
-            let shared = selected == nil && ["J", "K", "L", "M", "N"].contains(line.id)
-            let key = "\(shared ? "stop:" + pass.stop.id : "route:\(vehicle.route)"):\(vehicle.forward)"
-            if gap < next[key]?.gap ?? .infinity { next[key] = (index, gap) }
+            return markers
         }
-        let chosen = Set(next.values.map(\.index))
-        return placed.enumerated().compactMap { index, vehicle in
-            if selected == nil, !chosen.contains(index), focus?.near.isEmpty == false { return nil }
-            var marker = vehicle.marker
-            marker.role = chosen.contains(index) ? .next : selected == nil ? .other : .normal
-            marker.arrival = arrivals[index]
-            return marker
+        struct Choice {
+            var best: (vehicle: Vehicle, score: Double, pass: Focus.Pass?)?
+            var held: (vehicle: Vehicle, score: Double, pass: Focus.Pass?)?
         }
+        let passes = selected == nil ? focus.passes : focus.anywhere
+        let routeSlots = routes.count * 2
+        var choices = [Choice](repeating: Choice(), count: routeSlots + focus.sharedCount)
+        // Selection keeps its own memory, apart from the overview's.
+        let memoryBase = selected == nil ? 0 : 1_000_000
+        forEachVehicle(at: date, demo: demo, line: selected) { vehicle in
+            let pass = passes[vehicle.route][vehicle.forward]
+            var slot = vehicle.route * 2 + (vehicle.forward ? 0 : 1)
+            var score = 2e7
+            if let pass {
+                let gap = pass.meters - vehicle.meters
+                if gap >= -Self.passedMargin {
+                    score = gap
+                } else if selected != nil {
+                    // Nothing approaching: the nearest one will do.
+                    score = 1e7 - gap
+                } else {
+                    return
+                }
+                if selected == nil, let shared = pass.shared { slot = routeSlots + shared }
+            } else if selected == nil {
+                return
+            }
+            if score < choices[slot].best?.score ?? .infinity { choices[slot].best = (vehicle, score, pass) }
+            if memory.held[memoryBase + slot] == vehicle.id { choices[slot].held = (vehicle, score, pass) }
+        }
+        var markers: [Marker] = []
+        for (slot, choice) in choices.enumerated() {
+            guard var pick = choice.best else { continue }
+            if let held = choice.held, held.score < pick.score + Self.switchMargin,
+               (held.score < 1e7) == (pick.score < 1e7) {
+                pick = held
+            }
+            memory.held[memoryBase + slot] = pick.vehicle.id
+            var marker = marker(for: pick.vehicle)
+            marker.isNext = true
+            if pick.score < 1e7, let pass = pick.pass {
+                marker.minutes = minutes(for: pick.vehicle, to: pass, after: date)
+            }
+            markers.append(marker)
+        }
+        return markers
     }
 
-    private enum Schedule {
-        case predictions([String: Date]), run(TrainRun), none
-
-        func arrival(at stop: Stop, after date: Date) -> Date? {
-            switch self {
-            case .predictions(let times):
-                PathStop(stop: stop, meters: 0).arrival(in: times).flatMap { $0 > date ? $0 : nil }
-            case .run(let run):
-                run.calls.first { $0.station == stop.station && $0.departure > date }.map { max(date, $0.arrival) }
-            case .none: nil
-            }
+    private func minutes(for vehicle: Vehicle, to pass: Focus.Pass, after date: Date) -> Int {
+        let time: Date? = switch vehicle.source {
+        case .fix(let index):
+            PathStop(stop: pass.stop, meters: 0).arrival(in: ordered[index].predictions).flatMap { $0 > date ? $0 : nil }
+        case .train(let index):
+            trains[index].run.calls.first { $0.station == pass.stop.station && $0.departure > date }
+                .map { max(date, $0.arrival) }
+        case .demo: nil
         }
+        if let time { return Int(time.timeIntervalSince(date) / 60) }
+        // Typical speeds including stops, in meters per second.
+        let pace: Double = ["bus": 3.5, "metro": 6, "bart": 14, "train": 14][routes[vehicle.route].line.mode] ?? 3
+        return Int(max(0, pass.meters - vehicle.meters) / pace / 60)
     }
 
-    private struct Placed {
-        let marker: Marker
+    private enum Source { case demo(Int), train(Int), fix(Int) }
+
+    private struct Vehicle {
+        let id: String
+        let source: Source
         let route: Int
         let forward: Bool
         /// Along the direction's real path.
-        let meters: Double?
-        let schedule: Schedule
+        let meters: Double
+        /// Along the drawn track, for demo vehicles that move there directly.
+        var artwork: Double? = nil
     }
 
-    private func placements(at date: Date, demo: Bool) -> [Placed] {
-        func place(_ id: String, route: Int, distance: Double, forward: Bool, destination: String,
-                   meters: Double?, schedule: Schedule = .none) -> Placed {
-            Placed(marker: Self.marker(id, on: routes[route], at: distance, forward: forward, destination: destination),
-                   route: route, forward: forward, meters: meters, schedule: schedule)
-        }
+    private func forEachVehicle(at date: Date, demo: Bool, line: String?, _ body: (Vehicle) -> Void) {
         if demo {
-            return demoVehicles.map { vehicle in
+            for (index, vehicle) in demoVehicles.enumerated() {
                 let route = routes[vehicle.route]
+                if let line, route.line.id != line { continue }
                 let period = 2 * vehicle.secondsPerLeg
                 let time = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period)
                 var phase = (time / vehicle.secondsPerLeg + vehicle.phase).truncatingRemainder(dividingBy: 2)
                 if phase < 0 { phase += 2 }
                 let forward = phase < 1
-                let fraction = forward ? phase : 2 - phase
-                let destination = forward ? route.line.patterns.first?.destination ?? "" : route.reverseDestination
-                let distance = fraction * route.artwork.length
+                let distance = (forward ? phase : 2 - phase) * route.artwork.length
                 let alignment = route.directions.first { $0.alignment.forward == forward }?.alignment
-                return place(vehicle.id, route: vehicle.route, distance: distance,
-                             forward: forward, destination: destination,
-                             meters: alignment?.meters(atArtwork: distance))
+                body(Vehicle(id: vehicle.id, source: .demo(index), route: vehicle.route, forward: forward,
+                             meters: alignment?.meters(atArtwork: distance) ?? 0, artwork: distance))
             }
+            return
         }
-        let running = trains.compactMap { train -> Placed? in
-            guard let meters = position(of: train, at: date) else { return nil }
-            let direction = routes[train.route].directions[train.direction]
-            return place("\(train.run.line):\(train.run.id)", route: train.route,
-                          distance: direction.alignment.artwork(at: meters), forward: direction.alignment.forward,
-                          destination: train.run.destination.isEmpty ? direction.destination : train.run.destination,
-                          meters: meters, schedule: .run(train.run))
+        for (index, train) in trains.enumerated() {
+            if let line, routes[train.route].line.id != line { continue }
+            guard let meters = position(of: train, at: date) else { continue }
+            body(Vehicle(id: train.id, source: .train(index), route: train.route,
+                         forward: routes[train.route].directions[train.direction].alignment.forward, meters: meters))
         }
-        return running + orderedIDs.compactMap { id in
-            guard let fix = fixes[id],
-                  (-Self.futureTolerance...Self.freshness).contains(date.timeIntervalSince(fix.timestamp))
-            else { return nil }
-            let alignment = routes[fix.route].directions[fix.direction].alignment
-            return place(id, route: fix.route, distance: alignment.artwork(at: fix.position(at: date)),
-                         forward: alignment.forward, destination: fix.destination,
-                         meters: fix.position(at: date), schedule: .predictions(fix.predictions))
+        for (index, fix) in ordered.enumerated() {
+            if let line, routes[fix.route].line.id != line { continue }
+            guard (-Self.futureTolerance...Self.freshness).contains(date.timeIntervalSince(fix.timestamp))
+            else { continue }
+            body(Vehicle(id: fix.id, source: .fix(index), route: fix.route,
+                         forward: routes[fix.route].directions[fix.direction].alignment.forward,
+                         meters: fix.path.position(at: date) ?? fix.meters))
         }
     }
 
-    private static func marker(_ id: String, on route: Route, at distance: Double,
-                               forward: Bool, destination: String) -> Marker {
-        let (point, angle) = route.artwork.pose(at: distance, forward: forward)
-        return Marker(id: id, line: route.line, point: point, angle: angle, destination: destination)
+    private func marker(for vehicle: Vehicle) -> Marker {
+        let route = routes[vehicle.route]
+        let distance: Double
+        let destination: String
+        switch vehicle.source {
+        case .demo:
+            distance = vehicle.artwork ?? 0
+            destination = vehicle.forward ? route.line.patterns.first?.destination ?? "" : route.reverseDestination
+        case .train(let index):
+            let direction = route.directions[trains[index].direction]
+            distance = direction.alignment.artwork(at: vehicle.meters)
+            destination = trains[index].run.destination.isEmpty ? direction.destination : trains[index].run.destination
+        case .fix(let index):
+            distance = route.directions[ordered[index].direction].alignment.artwork(at: vehicle.meters)
+            destination = ordered[index].destination
+        }
+        let (point, angle) = route.artwork.pose(at: distance, forward: vehicle.forward)
+        return Marker(id: vehicle.id, line: route.line, point: point, angle: angle, destination: destination,
+                      inbound: vehicle.forward == (route.line.inboundPattern == 0))
     }
 
     private static func match(_ observation: VehicleObservation, route: Route, previous: Fix?) -> (direction: Int, meters: Double)? {
@@ -547,7 +644,7 @@ struct Motion {
     /// Estimates travel from upcoming stop times, or from recent progress when
     /// there are none. `limit` keeps a vehicle from passing the stop it is due at.
     private static func forecast(_ observation: VehicleObservation, meters: Double, direction: Direction,
-                                 previous: Fix?, speedLimit: Double) -> (speed: Double, horizon: TimeInterval, limit: Double) {
+                                 previous: Fix?, speedLimit: Double) -> Forecast {
         let end = max(meters, direction.alignment.range.upperBound)
         let ahead = direction.stops.filter { $0.meters > meters + 20 && $0.meters <= end + 1 }
         let due = ahead.compactMap { stop -> (meters: Double, seconds: Double)? in
@@ -557,19 +654,21 @@ struct Motion {
         }
         if let target = due.first(where: { $0.seconds >= predictionHorizon }) ?? due.last {
             let horizon = min(predictionHorizon, target.seconds)
-            // position(at:) brakes at the end of the horizon; allow for it when
+            // The estimate brakes at the end of the horizon; allow for it when
             // the vehicle should reach the stop by then.
-            let braking = target.seconds <= predictionHorizon ? min(12, horizon) / 2 : 0
-            let speed = (target.meters - meters) / (target.seconds - braking)
+            let arriving = target.seconds <= predictionHorizon
+            let braking: TimeInterval = arriving ? 12 : 40
+            let speed = (target.meters - meters) / (target.seconds - (arriving ? min(12, horizon) / 2 : 0))
             // Creeping means a layover, where standing still looks right.
-            return (speed < 1 ? 0 : min(speed, speedLimit), horizon, target.meters)
+            return Forecast(meters: meters, speed: speed < 1 ? 0 : min(speed, speedLimit),
+                            horizon: horizon, braking: braking, limit: target.meters)
         }
-        guard let previous else { return (0, coastHorizon, end) }
+        guard let previous else { return Forecast(meters: meters, speed: 0, horizon: coastHorizon, braking: 0, limit: end) }
         let elapsed = observation.timestamp.timeIntervalSince(previous.timestamp)
-        guard (5...180).contains(elapsed) else { return (0, coastHorizon, end) }
+        guard (5...180).contains(elapsed) else { return Forecast(meters: meters, speed: 0, horizon: coastHorizon, braking: 0, limit: end) }
         let speed = min(speedLimit, max(0, (meters - previous.meters) / elapsed))
         let limit = ahead.count > 1 ? ahead[1].meters : end
-        return (speed < 1 ? 0 : speed, coastHorizon, limit)
+        return Forecast(meters: meters, speed: speed < 1 ? 0 : speed, horizon: coastHorizon, braking: 40, limit: limit)
     }
 
     private static func alignment(path: MotionPath, startArtwork: Double, endArtwork: Double,

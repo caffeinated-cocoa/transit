@@ -1,40 +1,23 @@
 import SwiftUI
+import Synchronization
 
 struct Drawing {
-    /// What the base map says at each zoom. `from` is screen points per artwork unit.
-    struct Detail {
-        let from: CGFloat
-        /// Station names: only the anchors, rail and transfers, or every stop.
-        let stations: Stations
-        /// Small dots for local and ordinary bus stops.
-        let localStops: Bool
-        let minorStreets: Bool
-        let streetNames: Set<String>?  // nil names every drawn street
-        let districts: Set<String>?    // nil names every neighbourhood
-        let landmarks: Bool
-        let touches: Bool
+    /// What the base map says at each zoom.
+    enum Detail {
+        /// The shape of the network and a few names to place it by.
+        case overview
+        /// Stations where lines meet or end, sights and neighborhoods.
+        case rider
+        /// Every stop and street.
+        case close
 
-        enum Stations { case anchors, major, all }
+        static func at(_ scale: CGFloat) -> Detail {
+            scale >= 2 ? .close : scale >= 0.9 ? .rider : .overview
+        }
 
-        static let overview = Detail(
-            from: 0, stations: .anchors, localStops: false, minorStreets: false,
-            streetNames: ["Market St", "Geary Blvd"], districts: ["RICHMOND", "SUNSET", "MISSION", "SOMA"],
-            landmarks: false, touches: false)
-        static let rider = Detail(
-            from: 0.9, stations: .major, localStops: false, minorStreets: false,
-            streetNames: ["Market St", "Geary Blvd", "Divisadero St", "Van Ness Ave", "19th Ave"], districts: nil,
-            landmarks: true, touches: true)
-        static let close = Detail(
-            from: 2.0, stations: .all, localStops: true, minorStreets: true,
-            streetNames: nil, districts: nil, landmarks: true, touches: true)
-
-        /// `previous` is the scale last shown. A level is left a little below where it
-        /// is entered, so small zoom changes don't add and remove names.
-        static func at(_ scale: CGFloat, previous: Detail? = nil) -> Detail {
-            func reached(_ level: Detail) -> Bool {
-                scale >= level.from * ((previous?.from ?? 0) >= level.from ? 0.88 : 1)
-            }
-            return reached(close) ? close : reached(rider) ? rider : overview
+        /// Names are laid out at steps of zoom, so that small changes keep every name in place.
+        static func layoutScale(_ scale: CGFloat) -> CGFloat {
+            pow(1.3, (log(max(scale, 0.05)) / log(1.3)).rounded())
         }
 
         /// Small stops and minor streets fade in as the map approaches the close level.
@@ -47,49 +30,91 @@ struct Drawing {
             "Embarcadero", "Powell", "Castro", "16th & Mission", "Balboa Park", "West Portal",
             "Ocean Beach", "SF Zoo", "Fisherman’s Wharf", "Marina", "Daly City", "4th & King",
         ]
+        static let anchorDistricts: Set<String> = ["RICHMOND", "SUNSET", "MISSION", "SOMA"]
     }
 
-    /// The map is drawn in two layers so names can fade while lines stay sharp.
-    enum Part { case all, shapes, labels }
+    /// What decides the look of the map, apart from where it is on screen.
+    struct Style {
+        let tracks: [Track]
+        let places: [Place]
+        var selected: String?
+        var quiet: Set<String> = []
+        var dark = false
+    }
 
-    static func base(
-        _ context: inout GraphicsContext, tracks: [Track], places: [Place],
-        location: CGPoint?, scale: CGFloat, dark: Bool, covered: [CGRect] = [],
-        selected: String? = nil, quiet: Set<String> = [], part: Part = .all, detail: Detail? = nil
-    ) {
-        let ink = Ink(dark: dark)
-        let unit = fontScale(scale)
-        let visible = visibleRect(context)
-        let detail = detail ?? Detail.at(scale)
-        let fine = Detail.fineOpacity(scale)
-        let focus = tracks.first { $0.line.id == selected }
-        // Lines too far off to matter right now. A focused line overrides this.
-        let hushed = focus == nil ? quiet : []
-        let loud = tracks.filter { !hushed.contains($0.line.id) }
-        if part != .labels {
-            drawTerrain(&context, visible: visible, ink: ink)
-            drawStreets(&context, fine: fine, ink: ink)
-            var bridges = context
-            if focus != nil { bridges.opacity = 0.4 }
-            drawBridges(&bridges, ink: ink)
+    /// Names, badges and symbols placed once for the whole map. Every tile draws from
+    /// the same plan, so nothing moves when the map does.
+    final class Plan: Sendable {
+        fileprivate struct Mark: Sendable {
+            let bounds: CGRect
+            var isName = false
+            let draw: @Sendable (GraphicsContext) -> Void
         }
 
-        var terrain = Obstacles()
-        var reserved = Obstacles()
-        // Keep names and icons out from under the controls.
-        covered.forEach { reserved.insert($0) }
-        var captions: [Caption] = []
+        let style: Style
+        let scale: CGFloat
+        fileprivate let shared: (corridors: [SharedCorridor], branches: [String: [[CGPoint]]])
+        fileprivate let stations: [Station]
+        /// Measuring text needs a graphics context, so the first tile to draw fills this in.
+        fileprivate let marks = Mutex<[Mark]?>(nil)
 
-        let samples = tracks.map { sample($0.points, pitch: 8) }
-        let shared = SharedCorridor.layout(on: tracks)
+        /// Where names and badges are, once the first tile has drawn.
+        var names: [CGRect] {
+            marks.withLockIfAvailable { $0?.filter(\.isName).map(\.bounds) ?? [] } ?? []
+        }
+
+        init(_ style: Style, scale: CGFloat) {
+            self.style = style
+            self.scale = Detail.layoutScale(scale)
+            shared = SharedCorridor.layout(on: style.tracks)
+            let focus = style.tracks.first { $0.line.id == style.selected }
+            let loud = focus.map { [$0] } ?? style.tracks.filter { !style.quiet.contains($0.line.id) }
+            stations = Drawing.stations(on: loud).flatMap(Drawing.separated)
+        }
+    }
+
+    /// Where names may go: the network and the bay around it.
+    private static let layoutBounds = CGRect(x: -1_100, y: -1_300, width: 3_000, height: 3_400)
+
+    /// Draws the part of the map inside the context's clip.
+    static func base(_ context: inout GraphicsContext, plan: Plan, scale: CGFloat) {
+        let visible = visibleRect(context)
+        drawShapes(&context, plan: plan, scale: scale, visible: visible)
+        let marks = plan.marks.withLock { marks in
+            if let marks { return marks }
+            let new = layoutMarks(plan, in: context)
+            marks = new
+            return new
+        }
+        for mark in marks where mark.bounds.intersects(visible) { mark.draw(context) }
+    }
+
+    /// A station whose stops are too small to show at every zoom.
+    private static func isMinor(_ station: Station, buses: Set<String>) -> Bool {
+        station.isLocal || (!station.isTerminal && !station.isTransfer && station.members.allSatisfy { buses.contains($0.line) })
+    }
+
+    private static func drawShapes(_ context: inout GraphicsContext, plan: Plan, scale: CGFloat, visible: CGRect) {
+        let style = plan.style, tracks = style.tracks, dark = style.dark, shared = plan.shared
+        let ink = Ink(dark: dark)
+        let fine = Detail.fineOpacity(scale)
+        let focus = tracks.first { $0.line.id == style.selected }
+        // Lines too far off to matter right now. A focused line overrides this.
+        let hushed = focus == nil ? style.quiet : []
+        let loud = tracks.filter { !hushed.contains($0.line.id) }
+        drawTerrain(&context, visible: visible, ink: ink)
+        drawStreets(&context, visible: visible, fine: fine, ink: ink)
+        var bridges = context
+        if focus != nil { bridges.opacity = 0.4 }
+        drawBridges(&bridges, ink: ink)
         // A shared section stays strong while any of its lines is near.
         func isQuiet(_ corridor: SharedCorridor) -> Bool { corridor.routeIDs.allSatisfy(hushed.contains) }
         func drawNetwork(_ layer: inout GraphicsContext) {
             if !hushed.isEmpty {
                 var faint = layer
-                faint.opacity *= 0.27
+                faint.opacity *= 0.5
                 faint.drawLayer { under in
-                    let style = StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+                    let style = StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round)
                     for corridor in shared.corridors where isQuiet(corridor) {
                         under.stroke(path(corridor.points), with: .color(dark ? rgb(0x9BAEB4) : rgb(0x596D76)), style: style)
                     }
@@ -115,9 +140,7 @@ struct Drawing {
                 }
             }
         }
-        if part == .labels {
-            // The lines are in the other layer.
-        } else if let focus {
+        if let focus {
             // Everything else is only a faint shape behind the focused line.
             var faded = context
             faded.opacity = 0.17
@@ -126,16 +149,43 @@ struct Drawing {
         } else {
             drawNetwork(&context)
         }
+        let buses = Set(tracks.filter { $0.line.mode == "bus" }.map(\.line.id))
+        for station in plan.stations {
+            // A focused line shows all its own stops.
+            var layer = context
+            layer.opacity = focus != nil || !isMinor(station, buses: buses) ? 1 : fine
+            let near = visible.insetBy(dx: -8, dy: -8)
+            if layer.opacity > 0, station.members.contains(where: { near.intersects(CGRect(origin: $0.stop.point, size: .zero).union(CGRect(origin: station.center, size: .zero))) }) {
+                drawStation(station, in: layer, ink: ink)
+            }
+        }
+    }
+
+    private static func layoutMarks(_ plan: Plan, in context: GraphicsContext) -> [Plan.Mark] {
+        let style = plan.style, tracks = style.tracks, dark = style.dark, shared = plan.shared
+        let ink = Ink(dark: dark)
+        let unit = fontScale(plan.scale)
+        let detail = Detail.at(plan.scale)
+        let visible = layoutBounds
+        let focus = tracks.first { $0.line.id == style.selected }
+        let hushed = focus == nil ? style.quiet : []
+        var marks: [Plan.Mark] = []
+        var terrain = Obstacles()
+        var reserved = Obstacles()
+        var captions: [Caption] = []
+        let samples = tracks.map { sample($0.points, pitch: 8) }
+
         // Faded lines may pass under the focused line's names.
         (focus.map { [$0] } ?? tracks).forEach { reserveTrack($0.points, in: &terrain) }
 
-        // One badge per line, at its clearest visible stretch.
+        // Badges at the clearest stretches of each line, more of them on a larger map.
         for (index, track) in tracks.enumerated() where focus == nil || track.line.id == focus?.line.id {
             let color = routeColor(track.line, in: context, dark: dark)
             // A focused line is whole again, so its badge may sit anywhere along it.
             let branches = focus != nil ? nil : shared.branches[track.line.id]?.flatMap { sample($0, pitch: 8) }
             var badges = routeCaptions(index: index, track: track, samples: samples, branchSamples: branches,
-                                       color: color, unit: unit * (hushed.contains(track.line.id) ? 0.85 : 1), context: context)
+                                       color: color, unit: unit * (hushed.contains(track.line.id) ? 0.85 : 1),
+                                       spacing: focus == nil && !hushed.contains(track.line.id) ? 420 / plan.scale : .infinity, context: context)
             if hushed.contains(track.line.id) {
                 // Placed after the nearby lines' badges and drawn faintly.
                 for i in badges.indices {
@@ -146,29 +196,25 @@ struct Drawing {
             captions += badges
         }
 
-        var stations = stations(on: focus.map { [$0] } ?? loud).flatMap(separated)
+        var stations = plan.stations
         let buses = Set(tracks.filter { $0.line.mode == "bus" }.map(\.line.id))
         var named: Set<String> = []
         // A sight's own label, with its symbol, names the stop beside it.
-        let sights = focus == nil && detail.landmarks ? Set(Schematic.landmarks.map(\.name)) : []
+        let sights = focus == nil && detail != .overview ? Set(Schematic.landmarks.map(\.name)) : []
         for index in stations.indices {
             let station = stations[index]
             let major = station.isTerminal || station.isTransfer
-            let onlyBus = station.members.allSatisfy { buses.contains($0.line) }
-            let minor = station.isLocal || (onlyBus && !major)
-            // A focused line shows all its own stops; names still wait for room.
-            let presence = focus != nil || !minor ? 1 : fine
-            guard presence > 0 || detail.localStops else { continue }
-            var layer = context
-            layer.opacity = part == .labels ? 0 : presence
-            let footprint = drawStation(station, in: layer, ink: ink)
-            guard part != .shapes, focus != nil || detail.localStops || !minor else { continue }
+            let minor = isMinor(station, buses: buses)
+            guard focus != nil || detail == .close || !minor else { continue }
+            var unseen = context
+            unseen.opacity = 0
+            let footprint = drawStation(station, in: unseen, ink: ink)
             reserved.insert(footprint.insetBy(dx: -0.7, dy: -0.7))
             let wanted: Bool
-            switch detail.stations {
-            case .anchors: wanted = focus != nil ? major : Detail.anchorNames.contains(station.name)
-            case .major: wanted = focus != nil || !minor
-            case .all: wanted = true
+            switch detail {
+            case .overview: wanted = focus != nil ? major : Detail.anchorNames.contains(station.name)
+            case .rider: wanted = focus != nil || major || station.isShared && !station.isLocal
+            case .close: wanted = true
             }
             guard wanted, station.isNamed, !sights.contains(station.name) else { continue }
             let lines = Set(station.members.map(\.line))
@@ -179,12 +225,11 @@ struct Drawing {
             }
         }
 
-        guard part != .shapes else { return }
         // A place is named once: a station's name stands in for the district or sight.
         if focus == nil {
             captions += geographicCaptions(named: named, detail: detail, unit: unit, ink: ink)
             // The wider bay is empty enough to name at any zoom.
-            for landmark in (detail.landmarks ? Schematic.landmarks : []) + Schematic.regionalLandmarks {
+            for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks {
                 var symbol = CGSize.zero
                 if let icon = landmark.icon {
                     // Symbols differ in width, so the name keeps its distance from the actual shape.
@@ -194,12 +239,14 @@ struct Drawing {
                     let area = CGRect(x: landmark.point.x - symbol.width / 2, y: landmark.point.y - symbol.height / 2,
                                       width: symbol.width, height: symbol.height)
                     guard !terrain.intersects(area), !reserved.intersects(area) else { continue }
-                    drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.geographic, in: context)
+                    marks.append(.init(bounds: area.insetBy(dx: -2, dy: -2)) {
+                        drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.sight(icon), in: $0)
+                    })
                     reserved.insert(area)
                 }
                 guard !named.contains(landmark.name.lowercased()) else { continue }
                 captions.append(Caption(
-                    text: captionText(landmark.name, size: 8.6 * unit, weight: .semibold, color: ink.geographic),
+                    text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
                     point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
                     alignments: landmark.icon == nil ? [.center, .south, .north] : [.south, .east, .west, .north],
                     anchorSize: symbol
@@ -207,19 +254,25 @@ struct Drawing {
             }
         }
 
-        for place in places {
+        var signs: [(icon: String, sign: CGRect, point: CGPoint)] = []
+        for place in style.places {
             let point = Schematic.project(lat: place.lat, lon: place.lon)
             guard point.x.isFinite, point.y.isFinite else { continue }
             if isProminent(place) {
-                let head = offset(point, 0, -14 * unit)
-                reserved.insert(circle(head, diameter: 27 * unit))
-                captions.append(Caption(
-                    text: captionText(place.name, size: 12.5 * unit, weight: .heavy, color: ink.onPlace),
-                    point: head, priority: 2_000, gap: 2 * unit,
-                    alignments: [.east, .west, .north, .south, .northEast, .northWest, .southEast, .southWest],
-                    pill: ink.violet, margin: CGSize(width: 6 * unit, height: 2.5 * unit),
-                    anchorSize: CGSize(width: 27 * unit, height: 27 * unit), required: true, forced: true
-                ))
+                // Names keep clear of these signs, whatever they cover.
+                let side = 21 * unit, stem = 6 * unit
+                let above = CGRect(x: point.x - side / 2, y: point.y - stem - side, width: side, height: side)
+                let below = above.offsetBy(dx: 0, dy: side + 2 * stem)
+                // Hang the sign wherever it hides less, and never over the other one.
+                func hidden(_ sign: CGRect) -> Int {
+                    let area = sign.insetBy(dx: -5 * unit, dy: -5 * unit)
+                    return plan.stations.filter { $0.members.contains { area.contains($0.stop.point) } }.count
+                        + signs.filter { $0.sign.intersects(area) }.count * 100
+                }
+                let sign = hidden(below) < hidden(above) ? below : above
+                signs.append((place.icon, sign, point))
+                reserved.insert(sign.insetBy(dx: -3 * unit, dy: -3 * unit))
+                reserved.insert(circle(point, diameter: 10 * unit))
             } else {
                 reserved.insert(circle(point, diameter: 18 * unit))
                 captions.append(Caption(
@@ -230,32 +283,41 @@ struct Drawing {
             }
         }
 
-        if let location, location.x.isFinite, location.y.isFinite {
-            reserved.insert(circle(location, diameter: 19 * unit))
-        }
-
         let laid = layout(captions, in: context, visible: visible, terrain: terrain, reserved: reserved, unit: unit)
         // Decoration and street names only take the room the useful labels left.
         var leftover = laid.reserved
-        if detail.touches, focus == nil {
-            drawTouches(&leftover, terrain: terrain, unit: unit, in: context, ink: ink)
+        if focus == nil, detail != .overview {
+            layoutTouches(&marks, &leftover, terrain: terrain, unit: unit, ink: ink)
         }
-        drawStreetNames(&leftover, terrain: terrain, visible: visible, detail: detail, unit: unit, in: context, ink: ink)
-        for placement in laid.placements {
-            var target = context
-            if placement.faded { target.opacity = 0.42 }
-            if let color = placement.pill {
-                target.fill(rounded(placement.rect, radius: 3.6 * unit), with: .color(color))
+        if focus == nil, detail == .close {
+            layoutStreetNames(&marks, &leftover, terrain: terrain, visible: visible, unit: unit, in: context, ink: ink)
+        }
+        marks += laid.placements.map { placement in
+            .init(bounds: placement.rect, isName: true) { context in
+                var target = context
+                if placement.faded { target.opacity = 0.65 }
+                if let color = placement.pill {
+                    target.fill(rounded(placement.rect, radius: 3.6 * unit), with: .color(color))
+                }
+                if placement.pill == nil {
+                    // A soft edge keeps names legible over anything.
+                    target.addFilter(.shadow(color: ink.land, radius: 0.9 * unit))
+                    target.addFilter(.shadow(color: ink.land, radius: 0.5 * unit))
+                }
+                target.draw(placement.text, at: placement.center)
             }
-            target.draw(placement.text, at: placement.center)
+        }
+        for place in style.places where !isProminent(place) {
+            let point = Schematic.project(lat: place.lat, lon: place.lon)
+            guard point.x.isFinite, point.y.isFinite else { continue }
+            marks.append(.init(bounds: circle(point, diameter: 30 * unit)) { drawPlace(place, in: $0, unit: unit, ink: ink) })
         }
         // Home and Work are drawn last so nothing covers them.
-        for place in places.sorted(by: { !isProminent($0) && isProminent($1) }) {
-            drawPlace(place, in: context, unit: unit, ink: ink)
+        for (icon, sign, point) in signs {
+            let area = sign.union(circle(point, diameter: 10 * unit)).insetBy(dx: -8 * unit, dy: -8 * unit)
+            marks.append(.init(bounds: area) { drawSign(icon, sign, at: point, in: $0, unit: unit, ink: ink) })
         }
-        if let location, location.x.isFinite, location.y.isFinite {
-            drawLocation(location, in: context, unit: unit, ink: ink)
-        }
+        return marks
     }
 
     private static func isProminent(_ place: Place) -> Bool {
@@ -267,16 +329,30 @@ struct Drawing {
         context.stroke(shape, with: .color(color), style: StrokeStyle(lineWidth: 4.4, lineCap: .round, lineJoin: .round))
     }
 
+    /// Outlines that never change, built once. Tiles skip the ones they don't touch.
+    private enum Terrain {
+        static let shores = ([Schematic.coast, Schematic.marin, Schematic.eastBay] + Schematic.islands).map { path($0, closed: true) }
+        static let parks = Schematic.parks.map { path($0.points, closed: true) }
+        static let lake = path(Schematic.lakeMerced, closed: true)
+        static let majorStreets = streets(major: true)
+        static let minorStreets = streets(major: false)
+
+        private static func streets(major: Bool) -> Path {
+            Path { shape in
+                for street in Schematic.streets where street.major == major { shape.addLines(street.points) }
+            }
+        }
+    }
+
     private static func drawTerrain(_ context: inout GraphicsContext, visible: CGRect, ink: Ink) {
         context.fill(Path(visible), with: .color(ink.water))
-        for shore in [Schematic.coast, Schematic.marin, Schematic.eastBay] + Schematic.islands {
-            let shape = path(shore, closed: true)
-            context.fill(shape, with: .color(ink.land))
-            context.stroke(shape, with: .color(ink.shore), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+        for shore in Terrain.shores where shore.touches(visible) {
+            context.fill(shore, with: .color(ink.land))
+            context.stroke(shore, with: .color(ink.shore), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
         }
-        surroundings(&context, dark: ink.dark)
+        surroundings(&context, visible: visible, ink: ink)
         // Edges first, so that a park surveyed in sections reads as one.
-        let parks = Schematic.parks.map { path($0.points, closed: true) }
+        let parks = Terrain.parks.filter { $0.touches(visible) }
         for park in parks {
             context.stroke(park, with: .color(ink.parkEdge), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
         }
@@ -284,22 +360,19 @@ struct Drawing {
             context.fill(park, with: .color(ink.park))
             context.stroke(park, with: .color(ink.park), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
         }
-        let lake = path(Schematic.lakeMerced, closed: true)
-        context.fill(lake, with: .color(ink.water))
-        context.stroke(lake, with: .color(ink.shore), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
-        context.stroke(path(Schematic.countyLine), with: .color(ink.geographic.opacity(0.55)), style: StrokeStyle(
-            lineWidth: 0.9, lineCap: .round, dash: [5, 4]
-        ))
+        if Terrain.lake.touches(visible) {
+            context.fill(Terrain.lake, with: .color(ink.water))
+            context.stroke(Terrain.lake, with: .color(ink.shore), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+        }
     }
 
-    private static func drawStreets(_ context: inout GraphicsContext, fine: CGFloat, ink: Ink) {
-        var major = Path()
-        var minor = Path()
-        for street in Schematic.streets {
-            if street.major { major.addLines(street.points) } else { minor.addLines(street.points) }
+    private static func drawStreets(_ context: inout GraphicsContext, visible: CGRect, fine: CGFloat, ink: Ink) {
+        if fine > 0, Terrain.minorStreets.touches(visible) {
+            context.stroke(Terrain.minorStreets, with: .color(ink.street.opacity(fine)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }
-        context.stroke(minor, with: .color(ink.street.opacity(fine)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        context.stroke(major, with: .color(ink.street), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        if Terrain.majorStreets.touches(visible) {
+            context.stroke(Terrain.majorStreets, with: .color(ink.street), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        }
     }
 
     /// The street a line's stops are on goes without saying.
@@ -326,14 +399,13 @@ struct Drawing {
     }
 
     /// Small names lying along their street, never upside down, only where clear.
-    private static func drawStreetNames(
-        _ reserved: inout Obstacles, terrain: Obstacles, visible: CGRect,
-        detail: Detail, unit: CGFloat, in context: GraphicsContext, ink: Ink
+    private static func layoutStreetNames(
+        _ marks: inout [Plan.Mark], _ reserved: inout Obstacles, terrain: Obstacles, visible: CGRect,
+        unit: CGFloat, in context: GraphicsContext, ink: Ink
     ) {
         for street in Schematic.streets.sorted(by: { $0.major && !$1.major }) {
-            guard street.major || detail.minorStreets, detail.streetNames?.contains(street.name) != false else { continue }
-            let text = context.resolve(captionText(street.name, size: 8 * unit, weight: .medium, color: ink.streetName))
-            let size = text.measure(in: CGSize(width: 300, height: 40))
+            let text = captionText(street.name, size: 8 * unit, weight: .medium, color: ink.streetName)
+            let size = context.resolve(text).measure(in: CGSize(width: 300, height: 40))
             let samples = sample(street.points, pitch: 14)
             // Work outwards from the middle of the street.
             let order = samples.indices.sorted { abs($0 - samples.count / 2) < abs($1 - samples.count / 2) }
@@ -353,10 +425,13 @@ struct Drawing {
                     }
                     guard boxes.allSatisfy({ !terrain.intersects($0) && !reserved.intersects($0) }) else { continue }
                     boxes.forEach { reserved.insert($0) }
-                    var turned = context
-                    turned.translateBy(x: center.x, y: center.y)
-                    turned.rotate(by: .radians(atan2(direction.dy, direction.dx)))
-                    turned.draw(text, at: .zero)
+                    let angle = atan2(direction.dy, direction.dx)
+                    marks.append(.init(bounds: circle(center, diameter: size.width + size.height)) { context in
+                        var turned = context
+                        turned.translateBy(x: center.x, y: center.y)
+                        turned.rotate(by: .radians(angle))
+                        turned.draw(text, at: .zero)
+                    })
                     break search
                 }
             }
@@ -364,59 +439,50 @@ struct Drawing {
     }
 
     /// One small, static nod to a few neighbourhoods.
-    private static func drawTouches(
-        _ reserved: inout Obstacles, terrain: Obstacles, unit: CGFloat,
-        in context: GraphicsContext, ink: Ink
+    private static func layoutTouches(
+        _ marks: inout [Plan.Mark], _ reserved: inout Obstacles, terrain: Obstacles, unit: CGFloat, ink: Ink
     ) {
-        var soft = context
-        soft.opacity *= 0.78
-        func clear(_ center: CGPoint, _ width: CGFloat, _ height: CGFloat) -> Bool {
+        func add(at center: CGPoint, _ width: CGFloat, _ height: CGFloat, draw: @escaping @Sendable (GraphicsContext) -> Void) -> Bool {
             let area = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
             guard !terrain.intersects(area), !reserved.intersects(area) else { return false }
             reserved.insert(area)
+            marks.append(.init(bounds: area.insetBy(dx: -3, dy: -3)) { context in
+                var soft = context
+                soft.opacity *= 0.78
+                draw(soft)
+            })
             return true
         }
         let symbols: [(String, CGFloat, CGFloat, UInt32)] = [
             ("cloud.fog.fill", 112, 458, 0x8A9EAA), // Sunset fog
             ("sun.max.fill", 363, 502, 0xD9A23B), // Dolores Park
+            ("paintpalette.fill", 460, 417, 0xC9705B), // Mission murals
         ]
-        for (name, x, y, color) in symbols where clear(point(x, y), 12 * unit, 11 * unit) {
-            drawSymbol(name, at: point(x, y), size: 10 * unit, color: rgb(color), in: soft)
+        for (name, x, y, color) in symbols {
+            _ = add(at: point(x, y), 12 * unit, 11 * unit) { drawSymbol(name, at: point(x, y), size: 10 * unit, color: rgb(color), in: $0) }
         }
         // The Castro's rainbow flag.
-        let flag = point(240, 452)
-        if clear(flag, 17 * unit, 15 * unit) {
+        // It tries every side of Castro station, as nothing else says "Castro" as well.
+        for flag in Schematic.castroFlagSpots where add(at: flag, 17 * unit, 15 * unit, draw: { context in
             let colors: [UInt32] = [0xD9685F, 0xE39B55, 0xE5C95C, 0x72A968, 0x5C8FC4, 0x8B73B5]
             let left = flag.x - 6 * unit, top = flag.y - 6 * unit
             for (index, color) in colors.enumerated() {
-                soft.fill(Path(CGRect(x: left, y: top + CGFloat(index) * 1.5 * unit, width: 13 * unit, height: 1.6 * unit)),
-                          with: .color(rgb(color)))
+                context.fill(Path(CGRect(x: left, y: top + CGFloat(index) * 1.5 * unit, width: 13 * unit, height: 1.6 * unit)),
+                             with: .color(rgb(color)))
             }
-            soft.stroke(path([point(left, top), point(left, top + 13.5 * unit)]), with: .color(ink.geographic),
-                        style: StrokeStyle(lineWidth: 1.7 * unit, lineCap: .round))
-        }
+            context.stroke(path([point(left, top), point(left, top + 13.5 * unit)]), with: .color(ink.geographic),
+                           style: StrokeStyle(lineWidth: 1.7 * unit, lineCap: .round))
+        }) { break }
         // Three painted Victorians at Alamo Square.
         let houses = point(289.5, 283)
-        if clear(houses, 25 * unit, 13 * unit) {
+        _ = add(at: houses, 25 * unit, 13 * unit) { context in
             for (index, color) in ([0xC98B84, 0x8FAE9C, 0xD3B171] as [UInt32]).enumerated() {
                 let x = houses.x + (CGFloat(index) - 1) * 8 * unit, y = houses.y
-                let house = Path { shape in
-                    shape.addLines([point(x - 2.8 * unit, y + 5 * unit), point(x - 2.8 * unit, y - 1.5 * unit),
-                                    point(x, y - 5.5 * unit), point(x + 2.8 * unit, y - 1.5 * unit),
-                                    point(x + 2.8 * unit, y + 5 * unit)])
-                    shape.closeSubpath()
-                }
-                soft.fill(house, with: .color(rgb(color)))
-                soft.stroke(house, with: .color(rgb(color)), style: StrokeStyle(lineWidth: 1.2 * unit, lineJoin: .round))
-            }
-        }
-        // Mural colours in the Mission.
-        let mural = point(460, 418)
-        if clear(mural, 22 * unit, 6 * unit) {
-            for (index, color) in ([0xD9685F, 0xE5B04C, 0x4FA39A, 0x8B73B5] as [UInt32]).enumerated() {
-                let x = mural.x + (CGFloat(index) - 1.5) * 5 * unit
-                soft.stroke(path([point(x - 1.2 * unit, mural.y + 2 * unit), point(x + 1.2 * unit, mural.y - 2 * unit)]),
-                            with: .color(rgb(color)), style: StrokeStyle(lineWidth: 3.2 * unit, lineCap: .round))
+                let house = path([point(x - 2.8 * unit, y + 5 * unit), point(x - 2.8 * unit, y - 1.5 * unit),
+                                  point(x, y - 5.5 * unit), point(x + 2.8 * unit, y - 1.5 * unit),
+                                  point(x + 2.8 * unit, y + 5 * unit)], closed: true)
+                context.fill(house, with: .color(rgb(color)))
+                context.stroke(house, with: .color(rgb(color)), style: StrokeStyle(lineWidth: 1.2 * unit, lineJoin: .round))
             }
         }
     }
@@ -472,25 +538,32 @@ struct Drawing {
         }
     }
 
-    private struct Ink {
+    struct Ink {
         let dark: Bool
 
-        var water: Color { dark ? rgb(0x142C37) : rgb(0xDEF0F3) }
-        var land: Color { dark ? rgb(0x22292A) : rgb(0xFCFAF3) }
-        var shore: Color { dark ? rgb(0x385153) : rgb(0xBFDADD) }
-        var park: Color { dark ? rgb(0x293D34) : rgb(0xE7EEDC) }
-        var parkEdge: Color { dark ? rgb(0x3A4A3C) : rgb(0xD8E5CE) }
-        var street: Color { dark ? rgb(0x2E3636) : rgb(0xF0ECE1) }
-        var streetName: Color { dark ? rgb(0x7F8983) : rgb(0x9C9A8C) }
-        var geographic: Color { dark ? rgb(0xA4AF9F) : rgb(0x657665) }
-        var maritime: Color { dark ? rgb(0x83ADB6) : rgb(0x557983) }
-        var stop: Color { dark ? rgb(0xE7EDE7) : rgb(0xFFFEF9) }
-        var rim: Color { rgb(0x202B2C) }
-        var type: Color { dark ? rgb(0xF0F1E9) : rgb(0x22302E) }
-        var minorType: Color { dark ? rgb(0xCAD0C6) : rgb(0x3C4A45) }
-        var blue: Color { dark ? rgb(0x6DB9FF) : rgb(0x167BDE) }
-        var violet: Color { dark ? rgb(0xC2A3FF) : rgb(0x6A3DBB) }
-        var onPlace: Color { dark ? rgb(0x1E1B2E) : .white }
+        var water: Color { dark ? rgb(0x17324A) : rgb(0xBCE4F4) }
+        var land: Color { dark ? rgb(0x26292D) : rgb(0xF7F4EC) }
+        var shore: Color { dark ? rgb(0x2C4B63) : rgb(0xA5D6EA) }
+        var park: Color { dark ? rgb(0x263E31) : rgb(0xD5EDC5) }
+        var parkEdge: Color { dark ? rgb(0x304A3B) : rgb(0xC6E4B4) }
+        var street: Color { dark ? rgb(0x393E44) : .white }
+        var streetName: Color { dark ? rgb(0x8E959C) : rgb(0x8B8B8F) }
+        var geographic: Color { dark ? rgb(0x9DA3A9) : rgb(0x77787C) }
+        var maritime: Color { dark ? rgb(0x7FAFD0) : rgb(0x4A90B8) }
+        /// Sights in the greens, blues and browns of a street map.
+        func sight(_ icon: String?) -> Color {
+            switch icon {
+            case "airplane", "sailboat.fill", "surfboard.fill", "water.waves", "ferry.fill", "wind", "beach.umbrella.fill", "paperplane.fill": dark ? rgb(0x7DB4DE) : rgb(0x3D7FB0)
+            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "car.fill", "stairs", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            default: dark ? rgb(0x86BF8C) : rgb(0x4C8A52)
+            }
+        }
+        var stop: Color { dark ? rgb(0xF0F2F4) : .white }
+        var rim: Color { dark ? rgb(0x1B1D20) : rgb(0x2B2D31) }
+        var type: Color { dark ? rgb(0xF2F3F5) : rgb(0x2B2D31) }
+        var minorType: Color { dark ? rgb(0xC5CACF) : rgb(0x55585E) }
+        var sign: Color { dark ? rgb(0xF7F5EC) : rgb(0x17211F) }
+        var onSign: Color { dark ? rgb(0x17211F) : .white }
     }
 
     private struct Caption {
@@ -512,8 +585,6 @@ struct Drawing {
         var alternates: [Spot] = []
         /// Route badges may overlap a track rather than disappear.
         var required = false
-        /// Never dropped, even if it has to cover another name.
-        var forced = false
         var faded = false
     }
 
@@ -528,15 +599,15 @@ struct Drawing {
         let direction: CGVector
     }
 
-    private struct Placement {
-        let text: GraphicsContext.ResolvedText
+    private struct Placement: Sendable {
+        let text: Text
         let rect: CGRect
         let center: CGPoint
         let pill: Color?
         let faded: Bool
     }
 
-    private struct Station {
+    fileprivate struct Station {
         let name: String
         var members: [(line: String, stop: MapStop)]
         var label: String?
@@ -699,6 +770,7 @@ struct Drawing {
         }
     }
 
+    @discardableResult
     private static func drawStation(_ station: Station, in context: GraphicsContext, ink: Ink) -> CGRect {
         let center = station.center
         // Shared curbside bus stops are not interchanges: keep them as quiet dots.
@@ -782,14 +854,14 @@ struct Drawing {
         let name = station.label ?? station.name
         func title(_ string: String) -> Text {
             captionText(
-                string, size: 10.5 * unit,
-                weight: major ? .bold : .medium, color: major ? ink.type : ink.minorType
+                string, size: 10 * unit,
+                weight: major ? .semibold : .medium, color: major ? ink.type : ink.minorType
             )
         }
         return Caption(
             text: title(name),
-            // Between close lines an intersection fits better on two rows.
-            compact: name.contains(" & ") ? title(name.replacingOccurrences(of: " & ", with: " &\n")) : nil,
+            // Between close lines an intersection fits better on two rows, and a single name a little narrower.
+            compact: name.contains(" & ") ? title(name.replacingOccurrences(of: " & ", with: " &\n")) : title(name).fontWidth(Font.Width(-0.14)),
             point: station.center, priority: priority, gap: (station.isTerminal ? 5.5 : 2.8) * unit, alignments: alignments,
             anchorSize: CGSize(width: halfWidth * 2, height: halfHeight * 2),
             alternates: station.isTerminal
@@ -822,13 +894,13 @@ struct Drawing {
     /// One badge per route, on the stretch farthest from other routes (termini win ties).
     private static func routeCaptions(
         index: Int, track: Track, samples: [[Sample]], branchSamples: [Sample]?, color: Color,
-        unit: CGFloat, context: GraphicsContext
+        unit: CGFloat, spacing: CGFloat, context: GraphicsContext
     ) -> [Caption] {
         let own = branchSamples ?? samples[index]
         guard !own.isEmpty else { return [] }
         let others = samples.enumerated().filter { $0.offset != index }.flatMap { $0.element.map(\.point) }
         let badge = track.line.mode == "bart" ? "BART" : track.line.badge
-        let text = captionText(badge, size: 10.4 * unit, weight: .black, color: badgeInk(color, in: context))
+        let text = captionText(badge, size: 10.4 * unit, weight: .bold, color: badgeInk(color, in: context))
         let margin = CGSize(width: 3.4 * unit, height: 0.8 * unit)
         let gap = 5.5 * unit
 
@@ -856,25 +928,39 @@ struct Drawing {
             let terminus = position == 0 || position == own.count - 1
             return clearance + (terminus ? 6 : 0)
         }
-        let ranked = own.indices.sorted { scores[$0] == scores[$1] ? $0 < $1 : scores[$0] > scores[$1] }.map(spot)
-        return [Caption(
-            // After sights and districts: a badge has a whole line to choose from.
-            text: text, point: ranked[0].point, priority: 53, gap: gap, alignments: ranked[0].alignments,
-            pill: color, margin: margin, alternates: Array(ranked.dropFirst()), required: true
-        )]
+        let ranked = own.indices.sorted { scores[$0] == scores[$1] ? $0 < $1 : scores[$0] > scores[$1] }
+        func caption(_ positions: [Int], required: Bool) -> Caption {
+            let spots = positions.map(spot)
+            return Caption(
+                // After sights and districts: a badge has a whole line to choose from.
+                text: text, point: spots[0].point, priority: required ? 53 : 51, gap: gap, alignments: spots[0].alignments,
+                pill: color, margin: margin, alternates: Array(spots.dropFirst()), required: required
+            )
+        }
+        var chosen = [ranked[0]]
+        while chosen.count < 4, let next = ranked.first(where: { candidate in
+            scores[candidate] > 16 && chosen.allSatisfy { distance(own[$0].point, own[candidate].point) > spacing }
+        }) { chosen.append(next) }
+        return chosen.enumerated().map { index, position in
+            // The first may go anywhere the others won't, starting close to its best place.
+            index == 0 ? caption(ranked.filter { candidate in
+                chosen.dropFirst().allSatisfy { distance(own[$0].point, own[candidate].point) > spacing * 0.9 }
+            }, required: true)
+                : caption(ranked.filter { distance(own[$0].point, own[position].point) < spacing / 4 }, required: false)
+        }
     }
 
     /// Neighbourhoods, parks and water share one quiet style.
     private static func geographicCaptions(named: Set<String>, detail: Detail, unit: CGFloat, ink: Ink) -> [Caption] {
         func district(_ name: String, at point: CGPoint, color: Color) -> Caption {
             let text = Text(verbatim: name.uppercased())
-                .font(.system(size: 8.4 * unit, weight: .semibold).width(.condensed))
-                .tracking(1.4 * unit)
+                .font(.system(size: 8 * unit, weight: .semibold))
+                .tracking(0.7 * unit)
                 .foregroundColor(color)
             return Caption(text: text, point: point, priority: 57, gap: 1.5 * unit, alignments: [.center, .north, .south])
         }
         let labels = Schematic.neighborhoods.filter {
-            !named.contains($0.name.lowercased()) && detail.districts?.contains($0.name) != false
+            !named.contains($0.name.lowercased()) && (detail != .overview || Detail.anchorDistricts.contains($0.name))
         }
         return (labels + Schematic.regionalNames).map { district($0.name, at: $0.point, color: ink.geographic) }
             + [district("San Francisco Bay", at: CGPoint(x: 540, y: 50), color: ink.maritime)]
@@ -892,42 +978,25 @@ struct Drawing {
             .foregroundColor(color)
     }
 
-    private static func drawPlace(_ place: Place, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
-        let point = Schematic.project(lat: place.lat, lon: place.lon)
-        guard point.x.isFinite, point.y.isFinite else { return }
-        if isProminent(place) {
-            let head = offset(point, 0, -14 * unit)
-            let tail = Path { shape in
-                shape.addLines([offset(head, -8 * unit, 8 * unit), point, offset(head, 8 * unit, 8 * unit)])
-                shape.closeSubpath()
-            }
-            let badge = Path(ellipseIn: circle(head, diameter: 25 * unit))
-            context.stroke(tail, with: .color(ink.stop), style: StrokeStyle(lineWidth: 4 * unit, lineJoin: .round))
-            context.stroke(badge, with: .color(ink.stop), lineWidth: 5 * unit)
-            context.fill(tail, with: .color(ink.violet))
-            context.fill(badge, with: .color(ink.violet))
-            drawSymbol(place.icon, at: head, size: 12.5 * unit, color: ink.onPlace, in: context)
-            return
-        }
-        let center = offset(point, 0, -3.8 * unit)
-        let pin = Path { shape in
-            shape.move(to: offset(point, 0, 4.6 * unit))
-            shape.addQuadCurve(to: offset(center, -7.0 * unit, 0), control: offset(point, -7.0 * unit, 0))
-            shape.addArc(center: center, radius: 7 * unit, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-            shape.addQuadCurve(to: offset(point, 0, 4.6 * unit), control: offset(point, 7 * unit, 0))
-            shape.closeSubpath()
-        }
-        context.stroke(pin, with: .color(ink.land), lineWidth: 2.7 * unit)
-        context.fill(pin, with: .color(ink.violet))
-        drawSymbol(place.icon, at: center, size: 7.5 * unit, color: ink.dark ? rgb(0x222334) : .white, in: context)
+    /// Home and Work: a rectangular signpost in the ink color, as vehicles are round and colorful.
+    private static func drawSign(_ icon: String, _ sign: CGRect, at point: CGPoint, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
+        let edge = sign.midY < point.y ? sign.maxY : sign.minY
+        let inward = (sign.midY - edge) / 4
+        var shape = rounded(sign, radius: 5.5 * unit)
+        shape = shape.union(path([CGPoint(x: point.x - 5 * unit, y: edge), point, CGPoint(x: point.x + 5 * unit, y: edge),
+                                  CGPoint(x: point.x + 5 * unit, y: edge + inward), CGPoint(x: point.x - 5 * unit, y: edge + inward)], closed: true))
+        context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 4 * unit, lineJoin: .round))
+        context.fill(shape, with: .color(ink.sign))
+        drawSymbol(icon, at: CGPoint(x: sign.midX, y: sign.midY), size: 12.5 * unit, color: ink.onSign, in: context)
     }
 
-    private static func drawLocation(_ point: CGPoint, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
-        context.fill(Path(ellipseIn: circle(point, diameter: 23 * unit)), with: .color(ink.blue.opacity(0.17)))
-        context.stroke(Path(ellipseIn: circle(point, diameter: 23 * unit)), with: .color(ink.blue.opacity(0.34)), lineWidth: 0.7 * unit)
-        let dot = Path(ellipseIn: circle(point, diameter: 8.5 * unit))
-        context.stroke(dot, with: .color(ink.stop), lineWidth: 3.4 * unit)
-        context.fill(dot, with: .color(ink.blue))
+    /// Other saved places are smaller signs of the same kind.
+    private static func drawPlace(_ place: Place, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
+        let point = Schematic.project(lat: place.lat, lon: place.lon)
+        let badge = rounded(circle(point, diameter: 15 * unit), radius: 4 * unit)
+        context.stroke(badge, with: .color(ink.land), lineWidth: 3 * unit)
+        context.fill(badge, with: .color(ink.sign))
+        drawSymbol(place.icon, at: point, size: 8.5 * unit, color: ink.onSign, in: context)
     }
 
     static func visibleRect(_ context: GraphicsContext) -> CGRect {
@@ -944,7 +1013,7 @@ struct Drawing {
 
     private static func captionText(_ title: String, size: CGFloat, weight: Font.Weight, color: Color) -> Text {
         Text(verbatim: title)
-            .font(.system(size: size, weight: weight).width(.condensed))
+            .font(.system(size: size, weight: weight))
             .foregroundColor(color)
     }
 
@@ -966,8 +1035,8 @@ struct Drawing {
         let inset = visible.insetBy(dx: 2 * unit, dy: 2 * unit)
 
         for (_, caption) in stableOrder {
-            var text = context.resolve(caption.text)
-            var measured = text.measure(in: CGSize(width: 300, height: 40))
+            var text = caption.text
+            var measured = context.resolve(text).measure(in: CGSize(width: 300, height: 40))
             var size = CGSize(
                 width: ceil(measured.width) + 2 * caption.margin.width,
                 height: ceil(measured.height) + 2 * caption.margin.height
@@ -996,18 +1065,12 @@ struct Drawing {
 
             var fitted = place(avoidingTracks: true)
             if !fitted, let compact = caption.compact {
-                text = context.resolve(compact)
-                measured = text.measure(in: CGSize(width: 300, height: 40))
+                text = compact
+                measured = context.resolve(text).measure(in: CGSize(width: 300, height: 40))
                 size = CGSize(width: ceil(measured.width), height: ceil(measured.height))
                 fitted = place(avoidingTracks: true)
             }
-            if !fitted, caption.required,
-               !place(avoidingTracks: false), caption.forced, visible.contains(caption.point) {
-                let center = labelCenter(caption, at: spots[0], size: size, alignment: caption.alignments[0])
-                let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
-                                  width: size.width, height: size.height)
-                placements.append(Placement(text: text, rect: rect, center: center, pill: caption.pill, faded: false))
-            }
+            if !fitted, caption.required { _ = place(avoidingTracks: false) }
         }
         return (placements, reserved)
     }
@@ -1031,4 +1094,9 @@ struct Drawing {
         case .center: return point
         }
     }
+}
+
+extension Path {
+    /// Whether any of it, with room for its outline, may show in `area`.
+    func touches(_ area: CGRect) -> Bool { boundingRect.insetBy(dx: -6, dy: -6).intersects(area) }
 }

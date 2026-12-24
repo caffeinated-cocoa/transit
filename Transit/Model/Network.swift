@@ -12,6 +12,8 @@ struct Line: Codable, Identifiable, Sendable {
     var serviceName: String { mode == "bart" ? "BART" : name }
     var serviceColor: Color { mode == "bart" ? Color(red: 0, green: 141.0 / 255, blue: 173.0 / 255) : color }
     var badge: String { mode == "bart" ? String(id.suffix(1)) : id }
+    /// Which way each pattern runs. Rail and the T list the inbound one first, other lines the outbound one.
+    var inboundPattern: Int { mode == "bart" || mode == "train" || id == "T" ? 0 : 1 }
     var color: Color {
         let palette: [UInt32] = [0x167876, 0xDE6045, 0x6459AC, 0x3187B8, 0xBD4678, 0x7A8D29, 0x944B38]
         let number = Int(id.prefix(while: \.isNumber)) ?? 0
@@ -116,22 +118,9 @@ struct Marker: Identifiable {
     let point: CGPoint
     let angle: CGFloat // radians, zero = facing right, positive clockwise
     let destination: String
-    var role = Role.normal
-    /// Time until it reaches the rider's stop, for vehicles still on the way.
-    var arrival: Arrival?
-
-    struct Arrival: Equatable {
-        let minutes: Int
-        /// Worked out from distance because the feed has no time for the stop.
-        let estimated: Bool
-    }
-
-    enum Role {
-        /// Any other vehicle on the selected line.
-        case normal
-        /// The next one to reach the rider in its direction.
-        case next
-        /// No rider position or selected line is known.
-        case other
-    }
+    let inbound: Bool
+    /// The next one to reach the rider in its direction.
+    var isNext = false
+    /// Until it reaches the rider's stop, for vehicles still on the way.
+    var minutes: Int?
 }

@@ -4,33 +4,34 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 
 ## First launch and editing
 
-- What’s coming your way / Use your location to see what’s heading toward you. / Use my location · Not now
-- Home and Work / Pick your own contact card to put them on the map. Addresses are looked up with Apple Maps and saved on this device. / Use my contact card · Skip · Continue
-- Finding addresses… / Added [Home / Work / Home and Work].
+- See What’s Coming / Transit uses your location to show the buses and trains heading toward you. / Continue
+- Add Home and Work / Choose your contact card to put them on the map. Addresses are looked up with Apple Maps and saved only on this iPhone. / Choose Contact Card · Set Up Later · Continue
+- Fill In from Contacts…
+- Finding Addresses… / Added [Home / Work / Home and Work].
 - That card has no home or work address.
 - Couldn’t find your [Home / Work] address.
 - [Home / Work] is outside San Francisco, so it wasn’t added.
-- Your network
+- Your Network
 - Pick the lines you ride.
 - Try 3–10 to start. / [count] selected
-- Saved places · Use example lines
+- Saved Places · Use Example Lines
 - Search lines
 - Muni Metro · Streetcar · Bus · Cable Car · BART · Caltrain
 - [line name] + Rapid
 - Daly City ↔ Embarcadero
 - Save · Cancel
-- About and notices · Notices · Done
+- About and Notices · Notices · Done
 - Places are saved on this device.
 
 ## Map
 
-- Nearby · Lines · Saved places · About and notices · Center near me
-- [J] 9 min · [J] Now
+- Edit Lines · Saved Places · About · Center near me
+- IB [4] min · OB Now
 - Spoken: Expands the panel · Collapses the panel · Expand panel · Collapse panel · Show all lines
 - Location / Settings · Cancel · OK
-- [line name] / To [destination] · [minutes] min / Now / [count] × To [destination] / Direction unavailable
+- [line name]
 - Demo · Updating · Live · Partly live · Offline
-- Transit data · OK
+- Transit Data / [Live], [2:41 PM] · OK
 - These vehicles are simulated. Add a 511 key in Xcode to see live service.
 - Muni positions come from 511.
 - BART and Caltrain positions are estimated from station times.
@@ -38,10 +39,9 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 - [Muni / Caltrain]: 511’s hourly limit was reached. We’ll retry automatically.
 - Couldn’t load the map
 
-
 ## Places
 
-- Saved places · Your places · Edit place
+- Saved Places · Edit Place
 - Address or place · Search San Francisco
 - No saved places / Search for an address or place.
 - Search San Francisco with Apple Maps.
@@ -51,20 +51,15 @@ Working name: **Transit**. Brackets stand for changing values. Route, destinatio
 
 ## Location and arrivals
 
-- My location · [place name] · Use my location · Stop using location
-- Downtown · Other ways · Southbound
-- [minutes] min (spoken: About [minutes] minute walk)
-- Leave now · Leave in [minutes] min · Tight to catch · No live times
-- Show where you are on the map and find nearby stops.
+- Nearby · Near Home
+- [4] min · Now · – / IB [4, 12, 18] min · OB [K 4, L 5] min (spoken: Inbound, Outbound, [4] minutes, now, no times)
+- Use My Location · Finding You…
 - iOS permission: Show where you are on your map and find nearby stops.
-- Getting your location… / Finding you…
 - Location access is off. Allow it in Settings, then try again.
 - Couldn’t get a San Francisco location. Try again.
-- Departs in [minutes, …] min · <1
-- No nearby stops / None of your lines stop nearby this way.
 
 ## Map names
 
 - Neighborhoods: MARINA · RICHMOND · PRESIDIO · GOLDEN GATE PARK · PACIFIC HEIGHTS · NOB HILL · SUNSET · SOMA · MISSION · POTRERO HILL · BAYVIEW
-- Sights: Alcatraz · Palace of Fine Arts · Coit Tower · Ferry Building · Oracle Park · Sutro Baths · Conservatory of Flowers · Twin Peaks · Vermont St · Pier 70 · Bernal Hill · Heron’s Head · McLaren Park · Candlestick
+- Sights: Alcatraz · Palace of Fine Arts · Coit Tower · Ferry Building · Oracle Park · Sutro Baths · Conservatory of Flowers · Twin Peaks · Vermont St · Pier 70 · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Lombard St · Baker Beach · Windmills · Moraga Steps · Stern Grove · Fort Funston
 - Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford

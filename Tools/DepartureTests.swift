@@ -8,7 +8,6 @@ struct DepartureTests {
         stopIDs()
         staleAndPast()
         directions()
-        catchable()
         grouping()
         rail()
         if CommandLine.arguments.count > 2 {
@@ -67,32 +66,28 @@ struct DepartureTests {
         precondition(times(shared, [vehicle("a", "J", stop: "100", in: 60, direction: nil)]).isEmpty)
     }
 
-    static func catchable() {
-        let j = line("J", [home, next, market])
-        let option = Departures.Option(line: j, destination: "", times: [60, 300, 900].map {
-            now.addingTimeInterval($0)
-        }, walkMinutes: 5)
-        precondition(option.times.count == 3 && option.catchable(at: now) == now.addingTimeInterval(300))
-        precondition(option.catchable(at: now.addingTimeInterval(1)) == now.addingTimeInterval(900))
-        precondition(Departures.walkMinutes(0) == 1 && Departures.walkMinutes(400) == 8)
-    }
-
     static func grouping() {
         let away = stop("103", 37.750, -122.427)
         let lines = [
-            line("J", [home, next, market]),
-            line("N", [home, next, market]),
+            line("J", [home, next, market]), line("N", [home, next, market]),
             line("22", [home, away], back: [away, home, next]),
         ]
-        let boards = Departures.boards(lat: home.lat, lon: home.lon, lines: lines, observations: [
+        let rows = Departures.rows(lat: home.lat, lon: home.lon, lines: lines, observations: [
             vehicle("j", "J", stop: "100", in: 900), vehicle("n", "N", stop: "100", in: 300),
+            vehicle("j2", "J", stop: "101", in: 60, direction: 0), vehicle("j3", "J", stop: "101", in: 90, direction: 0),
+            vehicle("n2", "N", stop: "101", in: 30, direction: 0),
         ], now: now)
-        let downtown = boards.filter(\.downtown)
-        precondition(downtown.count == 1 && downtown[0].options.map(\.line.id) == ["N", "J"])
-        let others = boards.filter { !$0.downtown }
-        precondition(others.allSatisfy { !$0.options.contains { $0.destination == "J in" } })
-        precondition(others.contains { $0.options.contains { $0.line.id == "22" && $0.destination == "22 in" } })
-        precondition(Departures.boards(lat: 37.72, lon: -122.5, lines: lines, observations: [], now: now).isEmpty)
+        precondition(Set(rows.map(\.id)) == ["J+N", "22"], "Lines sharing a Metro platform share a row")
+        let metro = rows.first { $0.id == "J+N" }!
+        precondition(metro.inbound.map(\.line) == ["N", "J"], "Any inbound train will do, soonest first")
+        precondition(metro.outbound.map(\.line) == ["N", "J"], "Outbound lists each line once")
+        precondition(metro.next.id == "N")
+        func row(_ id: String, _ metres: Double) -> Departures.Row {
+            Departures.Row(lines: [line(id, [home, next])], stop: "", metres: metres, inbound: [], outbound: [])
+        }
+        let ordered = Departures.roughlyByDistance([row("24", 700), row("N", 40), row("J", 390), row("22", 900), row("K", 200), row("F", 440)])
+        precondition(ordered.map(\.id) == ["F", "J", "K", "N", "22", "24"], "Similar distances go by name")
+        precondition(Departures.rows(lat: 37.72, lon: -122.5, lines: lines, observations: [], now: now).isEmpty)
     }
 
     static func rail() {
@@ -109,16 +104,16 @@ struct DepartureTests {
             return TrainRun(id: id, line: "BART", directionIndex: direction, destination: "",
                             calls: [TrainRun.Call(station: station, arrival: time, departure: time)])
         }
-        let boards = Departures.boards(lat: 37.765, lon: -122.4197, lines: lines, observations: [], runs: [
+        let rows = Departures.rows(lat: 37.765, lon: -122.4197, lines: lines, observations: [], runs: [
             run("a", 0, "M50", 300), run("b", 0, "M50", 120), run("past", 0, "M50", -5),
             run("elsewhere", 0, "M20", 60), run("south", 1, "M50", 240),
         ], now: now)
-        precondition(boards.count == 2 && boards.allSatisfy { $0.options.count == 1 }, "BART is one service, each way")
-        let downtown = boards.first(where: \.downtown)!.options[0], south = boards.first { !$0.downtown }!.options[0]
-        precondition(downtown.times == [120, 300].map { now.addingTimeInterval($0) })
-        precondition(south.destination == "Daly City" && south.times == [now.addingTimeInterval(240)],
-                     "Trains can be boarded at the last stop on the map")
+        precondition(rows.count == 1, "BART is one service")
+        precondition(rows[0].inbound.map(\.time) == [120, 300].map { now.addingTimeInterval($0) })
+        precondition(rows[0].outbound.map(\.time) == [now.addingTimeInterval(240)], "Trains can be boarded at the last stop on the map")
         precondition(Departures.displayName("San Francisco Caltrain Northbound") == "San Francisco")
+        precondition(Departures.displayName("Duboce Ave & Church St") == "Duboce & Church")
+        precondition(Departures.displayName("16th Street / Mission") == "16th St Mission")
     }
 
     /// Optional local check against a sanitized snapshot; origin is a public intersection.
@@ -127,13 +122,11 @@ struct DepartureTests {
             .filter { ["J", "K", "L", "M", "N", "F", "22", "24"].contains($0.id) }
         let observations = try VehicleFeed.decode(Data(contentsOf: URL(filePath: feed)))
         let at = observations.map(\.timestamp).max()!
-        for board in Departures.boards(lat: 37.7676, lon: -122.4270, lines: lines,
-                                       observations: observations, now: at) {
-            print(board.downtown ? "Downtown" : "Other", "|", board.name, "| walk", board.walkMinutes)
-            for option in board.options {
-                print("   ", option.line.id, option.destination,
-                      option.times.map { Int($0.timeIntervalSince(at) / 60) })
+        for row in Departures.rows(lat: 37.7676, lon: -122.4270, lines: lines, observations: observations, now: at) {
+            func minutes(_ list: [Departures.Departure]) -> String {
+                list.map { "\($0.line) \(Int($0.time.timeIntervalSince(at) / 60))" }.joined(separator: ", ")
             }
+            print(row.id, "|", row.stop, "| IB", minutes(row.inbound), "| OB", minutes(row.outbound))
         }
     }
 }

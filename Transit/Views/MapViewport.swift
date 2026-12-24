@@ -1,8 +1,15 @@
 import SwiftUI
 import CoreLocation
 
-/// Full-screen, interactive viewport for the schematic map artwork.
-struct MapViewport: View {
+/// The interactive map: a native scroll view over pre-drawn tiles, with live vehicles on top.
+struct MapViewport: UIViewRepresentable {
+    /// A request to move the map. Each new `id` is carried out once.
+    struct Move: Equatable {
+        enum Target { case rider, line }
+        var id = 0
+        var target = Target.rider
+    }
+
     let tracks: [Track]
     let places: [Place]
     let location: CGPoint?
@@ -12,381 +19,440 @@ struct MapViewport: View {
     let demo: Bool
     /// The `Track.line.id` in focus; everything else recedes.
     @Binding var selectedLine: String?
-    /// Changing this moves the map to the rider.
-    let recenter: Int
+    let move: Move
     /// Screen area covered by controls. The map centers in what remains.
     let insets: EdgeInsets
-    let onVehicle: (VehicleLayout.Group) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Keep vehicle positions identical across light/dark gallery comparisons.
     static let galleryTime: Date? = ProcessInfo.processInfo.arguments.contains("-gallery-frame")
         ? Date(timeIntervalSinceReferenceDate: 75) : nil
-    private static let riderScale: CGFloat = 1.3
-    private static let maximumScale: CGFloat = 5
 
-    @Environment(\.colorScheme) private var colorScheme
-    /// Nil until the rider moves the map or it moves to the rider; the whole network fits until then.
-    @State private var camera: Camera?
-    @State private var gestureStart: Camera?
-    @State private var pinching = false
-    /// Drag distance already spent when a pinch ended.
-    @State private var dragBaseline: CGSize = .zero
-    @State private var foundRider = false
-    @State private var navigated = false
-    /// Lines within walking distance at the last position.
-    @State private var nearLines: Set<String> = []
+    func makeUIView(context: Context) -> MapView { MapView() }
 
-    var body: some View {
-        GeometryReader { geometry in
-            let stage = Stage(size: geometry.size, insets: insets, bounds: contentBounds)
-            let camera = camera ?? stage.overview
-            MapLayers(
-                camera: camera, stage: stage, tracks: tracks, places: places, location: location,
-                focus: riderFocus,
-                motion: motion, demo: demo, selected: selectedLine, dark: colorScheme == .dark
-            )
-            .contentShape(Rectangle())
-            .gesture(drag(stage))
-            .simultaneousGesture(pinch(stage))
-            .simultaneousGesture(taps(stage))
-            .onChange(of: focusKey, initial: true) {
-                nearLines = riderFocus?.near ?? []
-                // Follow the first position only; after that the map is the rider's to move.
-                guard focus != nil, !foundRider else { return }
-                foundRider = true
-                if !navigated { centerOnRider(stage, animated: false) }
-            }
-            .onChange(of: recenter) { centerOnRider(stage, animated: true) }
-        }
-        .ignoresSafeArea()
-        .accessibilityElement()
-        .accessibilityLabel("Transit map")
+    func updateUIView(_ view: MapView, context: Context) {
+        view.onSelect = { selectedLine = $0 }
+        view.show(MapView.Content(
+            tracks: tracks, places: places, location: location, focus: focus, motion: motion, demo: demo,
+            selected: selectedLine, move: move, insets: insets, dark: colorScheme == .dark,
+            active: scenePhase == .active, reduceMotion: reduceMotion
+        ))
     }
 
-    // MARK: - Gestures
-
-    private func drag(_ stage: Stage) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                guard !pinching else { return }
-                navigated = true
-                let start = gestureStart ?? camera ?? stage.overview
-                if gestureStart == nil { gestureStart = start }
-                camera = stage.stretched(start.moved(by: value.translation - dragBaseline))
-            }
-            .onEnded { value in
-                defer {
-                    gestureStart = nil
-                    dragBaseline = .zero
-                }
-                guard !pinching, let start = gestureStart else { return }
-                // Carry on in the direction of a flick, then settle inside the limits.
-                withAnimation(.spring(duration: 0.55, bounce: 0)) {
-                    camera = stage.clamped(start.moved(by: value.predictedEndTranslation - dragBaseline))
-                }
-            }
-    }
-
-    private func pinch(_ stage: Stage) -> some Gesture {
-        MagnifyGesture(minimumScaleDelta: 0.01)
-            .onChanged { value in
-                navigated = true
-                if !pinching {
-                    pinching = true
-                    gestureStart = camera ?? stage.overview
-                }
-                guard let start = gestureStart else { return }
-                let scale = stage.limited(start.scale * value.magnification)
-                camera = start.zoomed(to: scale, around: value.startLocation, in: stage)
-            }
-            .onEnded { _ in
-                pinching = false
-                gestureStart = nil
-                withAnimation(.spring(duration: 0.35, bounce: 0)) { camera = camera.map(stage.clamped) }
-            }
-    }
-
-    private func taps(_ stage: Stage) -> some Gesture {
-        SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
-            .onEnded { result in
-                switch result {
-                case .first(let value):
-                    navigated = true
-                    let current = camera ?? stage.overview
-                    withAnimation(.spring(duration: 0.35, bounce: 0)) {
-                        camera = stage.clamped(current.zoomed(to: stage.limited(current.scale * 2), around: value.location, in: stage))
-                    }
-                case .second(let value):
-                    tap(at: value.location, stage)
-                }
-            }
-    }
-
-    private func tap(at location: CGPoint, _ stage: Stage) {
-        let camera = camera ?? stage.overview
-        let point = camera.artwork(at: location, in: stage)
-        let markers = motion.markers(
-            at: Self.galleryTime ?? .now, demo: demo,
-            focus: riderFocus, selected: selectedLine
-        )
-        if let group = VehicleLayout.hit(markers, at: point, scale: camera.scale, visible: camera.visible(in: stage),
-                                         insets: insets, rider: self.location) {
-            selectedLine = group.anchor.line.id
-            onVehicle(group)
-            return
-        }
-        // Lines share the subway trunk, so tapping it again moves on to the next one.
-        let reach = 18 / camera.scale
-        let distances = tracks.map { (id: $0.line.id, distance: nearestPoint(to: point, on: $0.points).distance) }
-        guard let closest = distances.map(\.distance).min(), closest <= reach else {
-            selectedLine = nil
-            return
-        }
-        let candidates = distances.filter { $0.distance <= closest + 1 }.map(\.id)
-        if let index = candidates.firstIndex(where: { $0 == selectedLine }) {
-            selectedLine = candidates.count > 1 ? candidates[(index + 1) % candidates.count] : nil
-        } else {
-            selectedLine = candidates[0]
-        }
-    }
-
-    // MARK: - Camera
-
-    private var riderFocus: Motion.Focus? {
-        focus.map { motion.focus(lat: $0.latitude, lon: $0.longitude, keeping: nearLines) }
-    }
-
-    private var focusKey: String {
-        focus.map { "\($0.latitude),\($0.longitude)" } ?? ""
-    }
-
-    private func centerOnRider(_ stage: Stage, animated: Bool) {
-        guard let focus else { return }
-        let target = Camera(
-            center: Schematic.project(lat: focus.latitude, lon: focus.longitude),
-            scale: stage.limited(max(Self.riderScale, stage.overview.scale))
-        )
-        withAnimation(animated ? .spring(duration: 0.5, bounce: 0) : nil) { camera = target }
-    }
-
-    private var contentBounds: CGRect {
-        let bounds = tracks.reduce(CGRect.null) { bounds, track in
-            track.points.reduce(bounds) { $0.union(CGRect(origin: $1, size: .zero)) }
-        }
-        guard !bounds.isNull else { return CGRect(x: 0, y: 0, width: 640, height: 700) }
-        // Leave room for station names and vehicles around the lines.
-        return bounds.insetBy(dx: -28, dy: -28)
-    }
-
-    struct Camera: Hashable {
-        /// The artwork point at the middle of the uncovered area.
-        var center: CGPoint
-        /// Screen points per artwork unit.
-        var scale: CGFloat
-
-        func moved(by translation: CGSize) -> Camera {
-            Camera(center: CGPoint(x: center.x - translation.width / scale, y: center.y - translation.height / scale), scale: scale)
-        }
-
-        /// Keeps the artwork under `anchor` in place.
-        func zoomed(to newScale: CGFloat, around anchor: CGPoint, in stage: Stage) -> Camera {
-            let fixed = artwork(at: anchor, in: stage)
-            return Camera(center: CGPoint(x: fixed.x - (anchor.x - stage.middle.x) / newScale,
-                                          y: fixed.y - (anchor.y - stage.middle.y) / newScale), scale: newScale)
-        }
-
-        func artwork(at screen: CGPoint, in stage: Stage) -> CGPoint {
-            CGPoint(x: center.x + (screen.x - stage.middle.x) / scale, y: center.y + (screen.y - stage.middle.y) / scale)
-        }
-
-        func visible(in stage: Stage) -> CGRect {
-            CGRect(origin: artwork(at: .zero, in: stage),
-                   size: CGSize(width: stage.size.width / scale, height: stage.size.height / scale))
-        }
-    }
-
-    struct Stage {
-        let size: CGSize
-        let insets: EdgeInsets
-        let bounds: CGRect
-
-        private var open: CGRect {
-            CGRect(x: insets.leading, y: insets.top,
-                   width: max(1, size.width - insets.leading - insets.trailing),
-                   height: max(1, size.height - insets.top - insets.bottom))
-        }
-        var middle: CGPoint { CGPoint(x: open.midX, y: open.midY) }
-        var overview: Camera {
-            Camera(center: CGPoint(x: bounds.midX, y: bounds.midY),
-                   scale: min(open.width / bounds.width, open.height / bounds.height))
-        }
-
-        func limited(_ scale: CGFloat) -> CGFloat {
-            min(max(scale, overview.scale * 0.5), MapViewport.maximumScale)
-        }
-
-        /// Any part of the network, and some of the bay around it, can come to the middle.
-        func clamped(_ camera: Camera) -> Camera {
-            let bounds = bounds.insetBy(dx: -240, dy: -240)
-            return Camera(center: CGPoint(x: min(max(camera.center.x, bounds.minX), bounds.maxX),
-                                   y: min(max(camera.center.y, bounds.minY), bounds.maxY)), scale: camera.scale)
-        }
-
-        /// Resists a drag beyond the limits instead of stopping it.
-        func stretched(_ camera: Camera) -> Camera {
-            let limit = clamped(camera).center
-            return Camera(center: CGPoint(x: limit.x + (camera.center.x - limit.x) * 0.35,
-                                          y: limit.y + (camera.center.y - limit.y) * 0.35), scale: camera.scale)
-        }
-    }
+    static func dismantleUIView(_ view: MapView, coordinator: ()) { view.stop() }
 }
 
-/// Animatable so that camera changes glide; a Canvas doesn't interpolate on its own.
-private struct MapLayers: View, Animatable {
-    var camera: MapViewport.Camera
-    let stage: MapViewport.Stage
-    let tracks: [Track]
-    let places: [Place]
-    let location: CGPoint?
-    let focus: Motion.Focus?
-    let motion: Motion
-    let demo: Bool
-    let selected: String?
-    let dark: Bool
+/// Coordinates inside `world` are artwork units; the scroll view's zoom is screen points per unit.
+final class MapView: UIView, UIScrollViewDelegate {
+    struct Content {
+        let tracks: [Track]
+        let places: [Place]
+        let location: CGPoint?
+        let focus: CLLocationCoordinate2D?
+        let motion: Motion
+        let demo: Bool
+        let selected: String?
+        let move: MapViewport.Move
+        let insets: EdgeInsets
+        let dark: Bool
+        let active: Bool
+        let reduceMotion: Bool
+    }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    /// Everything the rider can pan to.
+    private static let region = CGRect(x: -700, y: -900, width: 2_200, height: 2_600)
+    private static let riderScale: CGFloat = 1.3
+    /// A focused line is never shown smaller than this.
+    private static let widestFocus: CGFloat = 0.85
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
-        get { AnimatablePair(AnimatablePair(camera.center.x, camera.center.y), log(camera.scale)) }
-        set {
-            camera = MapViewport.Camera(center: CGPoint(x: newValue.first.first, y: newValue.first.second),
-                                        scale: exp(newValue.second))
+    var onSelect: (String?) -> Void = { _ in }
+    private let scroll = UIScrollView()
+    private let world = UIView()
+    private let vehicles = VehicleLayer()
+    /// Oldest first. More than one only while the newest fades in.
+    private var tiles: [TileSet] = []
+    private var content: Content?
+    private var styleKey = ""
+    private var riderFocus: Motion.Focus?
+    private var link: CADisplayLink?
+    private var placed = false
+    private var foundRider = false
+    private var navigated = false
+    private var lastSize = CGSize.zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        scroll.delegate = self
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.decelerationRate = .normal
+        scroll.scrollsToTop = false
+        world.frame = CGRect(origin: .zero, size: Self.region.size)
+        world.bounds.origin = Self.region.origin
+        scroll.addSubview(world)
+        scroll.contentSize = Self.region.size
+        vehicles.frame = Self.region
+        vehicles.bounds.origin = Self.region.origin
+        vehicles.isUserInteractionEnabled = false
+        world.addSubview(vehicles)
+        addSubview(scroll)
+
+        let double = UITapGestureRecognizer(target: self, action: #selector(zoomIn))
+        double.numberOfTapsRequired = 2
+        let single = UITapGestureRecognizer(target: self, action: #selector(tap))
+        single.require(toFail: double)
+        scroll.addGestureRecognizer(double)
+        scroll.addGestureRecognizer(single)
+
+        isAccessibilityElement = true
+        accessibilityLabel = "Transit map"
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - Content
+
+    func show(_ new: Content) {
+        let old = content
+        content = new
+        let previouslyNear = riderFocus?.near ?? []
+        riderFocus = new.focus.map { new.motion.focus(lat: $0.latitude, lon: $0.longitude, keeping: previouslyNear) }
+        backgroundColor = UIColor(Drawing.Ink(dark: new.dark).land)
+        vehicles.location = new.location
+        vehicles.dark = new.dark
+
+        let key = Self.key(new, quiet: quiet)
+        if key != styleKey {
+            styleKey = key
+            if placed { redraw() }
         }
+        place()
+        if placed, let old, old.move.id != new.move.id {
+            switch new.move.target {
+            case .rider: centerOnRider(animated: true)
+            case .line: frameLine()
+            }
+        }
+        updateLink()
+        step()
     }
 
     /// Lines out of walking distance recede, unless that would be all of them.
     private var quiet: Set<String> {
-        guard let near = focus?.near, !near.isEmpty else { return [] }
-        return Set(tracks.map(\.line.id)).subtracting(near)
+        guard let content, let near = riderFocus?.near, !near.isEmpty else { return [] }
+        return Set(content.tracks.map(\.line.id)).subtracting(near)
     }
 
-    /// Where names were last laid out. They follow the map from there until it settles.
-    @State private var settled: Settled?
-
-    private struct Settled {
-        var camera: MapViewport.Camera
-        var detail: Drawing.Detail
+    private static func key(_ content: Content, quiet: Set<String>) -> String {
+        let lines = content.tracks.map(\.line.id).joined(separator: ",")
+        let places = content.places.map { "\($0.name)\($0.icon)\($0.lat)\($0.lon)" }.joined()
+        return "\(lines)|\(places)|\(content.selected ?? "")|\(quiet.sorted())|\(content.dark)"
     }
 
-    private struct LabelKey: Hashable {
-        let camera: MapViewport.Camera
-        let selected: String?
-        let quiet: Set<String>
+    // MARK: - Camera
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.size != lastSize else { return }
+        let center = placed ? self.center(of: lastSize) : nil
+        lastSize = bounds.size
+        scroll.frame = bounds
+        scroll.minimumZoomScale = max(bounds.width / Self.region.width, bounds.height / Self.region.height, overviewScale * 0.5)
+        scroll.maximumZoomScale = 5
+        // Rotating keeps the same spot in the middle.
+        if let center { go(to: center, scale: scroll.zoomScale, animated: false) }
+        place()
     }
 
-    private static let overscan: CGFloat = 1.7
-
-    private func settle() {
-        settled = Settled(camera: camera, detail: Drawing.Detail.at(camera.scale, previous: settled?.detail))
+    /// The part of the screen that controls leave free.
+    private func open(_ size: CGSize) -> CGRect {
+        let insets = content?.insets ?? EdgeInsets()
+        return CGRect(x: insets.leading, y: insets.top, width: max(1, size.width - insets.leading - insets.trailing),
+                      height: max(1, size.height - insets.top - insets.bottom))
     }
 
-    /// Far enough from the last layout that names would look the wrong size or run out.
-    private var needsLabels: Bool {
-        guard let last = settled?.camera else { return true }
-        let ratio = camera.scale / last.scale
-        guard (0.72...1.4).contains(ratio) else { return true }
-        let spare = max(0, (Self.overscan * ratio - 1) / 2) * 0.9
-        return abs(camera.center.x - last.center.x) * camera.scale > spare * stage.size.width
-            || abs(camera.center.y - last.center.y) * camera.scale > spare * stage.size.height
+    private func center(of size: CGSize) -> CGPoint {
+        let open = open(size)
+        return CGPoint(x: (scroll.contentOffset.x + open.midX) / scroll.zoomScale + Self.region.minX,
+                       y: (scroll.contentOffset.y + open.midY) / scroll.zoomScale + Self.region.minY)
     }
 
-    var body: some View {
-        // The base is drawn larger than the screen around a coarse grid point,
-        // so panning only slides it.
-        let step = CGSize(width: stage.size.width * 0.5, height: stage.size.height * 0.5)
-        let anchor = CGPoint(x: (camera.center.x * camera.scale / step.width).rounded() * step.width / camera.scale,
-                             y: (camera.center.y * camera.scale / step.height).rounded() * step.height / camera.scale)
-        let labels = settled ?? Settled(camera: camera, detail: Drawing.Detail.at(camera.scale))
-        let style = LabelKey(camera: .init(center: .zero, scale: 1), selected: selected, quiet: quiet)
-        let key = LabelKey(camera: labels.camera, selected: selected, quiet: quiet)
-        ZStack {
-            ZStack {
-                BaseLayer(anchor: anchor, scale: camera.scale, tracks: tracks, places: places, location: location,
-                          selected: selected, quiet: quiet, dark: dark, part: .shapes, detail: labels.detail)
-                    .equatable()
-                    .frame(width: stage.size.width * Self.overscan, height: stage.size.height * Self.overscan)
-                    .position(x: stage.middle.x + (anchor.x - camera.center.x) * camera.scale,
-                              y: stage.middle.y + (anchor.y - camera.center.y) * camera.scale)
-                    .id(style)
-                    .transition(.opacity)
-            }
-            .animation(.easeInOut(duration: 0.25), value: style)
-            ZStack {
-                BaseLayer(anchor: labels.camera.center, scale: labels.camera.scale, tracks: tracks, places: places, location: location,
-                          selected: selected, quiet: quiet, dark: dark, part: .labels, detail: labels.detail)
-                    .equatable()
-                    .frame(width: stage.size.width * Self.overscan, height: stage.size.height * Self.overscan)
-                    .scaleEffect(camera.scale / labels.camera.scale)
-                    .position(x: stage.middle.x + (labels.camera.center.x - camera.center.x) * camera.scale,
-                              y: stage.middle.y + (labels.camera.center.y - camera.center.y) * camera.scale)
-                    .id(key)
-                    .transition(.opacity)
-            }
-            .animation(.easeInOut(duration: 0.2), value: key)
-            TimelineView(.animation(minimumInterval: reduceMotion ? 10 : 1.0 / 30,
-                                    paused: scenePhase != .active || MapViewport.galleryTime != nil)) { timeline in
-                Canvas { context, _ in
-                    context.translateBy(x: stage.middle.x, y: stage.middle.y)
-                    context.scaleBy(x: camera.scale, y: camera.scale)
-                    context.translateBy(x: -camera.center.x, y: -camera.center.y)
-                    let markers = motion.markers(at: MapViewport.galleryTime ?? timeline.date, demo: demo, focus: focus, selected: selected)
-                    Drawing.vehicles(&context, markers: markers, scale: camera.scale, dark: dark,
-                                     insets: stage.insets, rider: location)
-                }
-            }
+    private var network: CGRect {
+        let points = content?.tracks.flatMap(\.points) ?? []
+        guard let first = points.first else { return CGRect(x: 0, y: 0, width: 660, height: 700) }
+        return points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -28, dy: -28)
+    }
+
+    private var overviewScale: CGFloat {
+        let open = open(bounds.size), network = network
+        return min(open.width / network.width, open.height / network.height)
+    }
+
+    /// Opens on the rider, or on the whole network until their position is known.
+    private func place() {
+        // Not before `layoutSubviews` has sized the scroll view.
+        guard bounds.width > 0, lastSize == bounds.size, content != nil else { return }
+        if !placed {
+            placed = true
+            let network = network
+            go(to: CGPoint(x: network.midX, y: network.midY), scale: overviewScale, animated: false)
         }
-        .frame(width: stage.size.width, height: stage.size.height)
-        .clipped()
-        .onChange(of: camera, initial: true) { if needsLabels { settle() } }
-        .task(id: camera.scale) {
-            // Lay names out again at their proper size once a zoom has come to rest.
-            guard settled?.camera.scale != camera.scale, (try? await Task.sleep(for: .milliseconds(140))) != nil else { return }
-            settle()
+        guard content?.focus != nil, !foundRider else { return }
+        foundRider = true
+        // Follow the first position only; after that the map is the rider's to move.
+        if !navigated { centerOnRider(animated: false) }
+    }
+
+    private func centerOnRider(animated: Bool) {
+        guard let focus = content?.focus else { return }
+        go(to: Schematic.project(lat: focus.latitude, lon: focus.longitude), scale: max(Self.riderScale, overviewScale), animated: animated)
+    }
+
+    /// Goes to the line's closest stop, with the rider and the vehicles coming their way where they fit.
+    private func frameLine() {
+        guard let content, let track = content.tracks.first(where: { $0.line.id == content.selected }) else { return }
+        let open = open(bounds.size)
+        func fit(_ area: CGRect) -> CGFloat { min(open.width / (area.width + 110), open.height / (area.height + 110)) }
+        var area: CGRect
+        var extras = markers().map(\.point)
+        if let focus = content.focus {
+            let rider = Schematic.project(lat: focus.latitude, lon: focus.longitude)
+            func reach(_ stop: MapStop) -> CGFloat { hypot(stop.point.x - rider.x, stop.point.y - rider.y) }
+            guard let stop = track.stops.min(by: { reach($0) < reach($1) }) else { return }
+            area = CGRect(origin: stop.point, size: .zero)
+            extras.insert(rider, at: 0)
+        } else {
+            guard let first = track.points.first else { return }
+            area = CGRect(origin: first, size: .zero)
+            extras = track.points
         }
+        for point in extras {
+            let wider = area.union(CGRect(origin: point, size: .zero))
+            if fit(wider) >= Self.widestFocus { area = wider }
+        }
+        go(to: CGPoint(x: area.midX, y: area.midY), scale: min(max(fit(area), Self.widestFocus), 1.6), animated: true)
+    }
+
+    private func go(to point: CGPoint, scale: CGFloat, animated: Bool) {
+        let scale = min(max(scale, scroll.minimumZoomScale), scroll.maximumZoomScale)
+        let middle = open(bounds.size)
+        func apply() {
+            scroll.zoomScale = scale
+            let limit = CGPoint(x: Self.region.width * scale - bounds.width, y: Self.region.height * scale - bounds.height)
+            scroll.contentOffset = CGPoint(x: min(max(0, (point.x - Self.region.minX) * scale - middle.midX), limit.x),
+                                           y: min(max(0, (point.y - Self.region.minY) * scale - middle.midY), limit.y))
+        }
+        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+            apply()
+            redraw()
+            return
+        }
+        UIView.animate(springDuration: 0.55, bounce: 0, options: [.allowUserInteraction], animations: apply)
+        redraw()
+    }
+
+    // MARK: - Tiles
+
+    private var visible: CGRect { world.convert(bounds, from: self) }
+
+    /// Draws a fresh set of tiles for the current zoom and look, then fades it in over the old one.
+    private func redraw() {
+        guard let content, bounds.width > 0 else { return }
+        let style = Drawing.Style(tracks: content.tracks, places: content.places,
+                                  selected: content.selected, quiet: quiet, dark: content.dark)
+        let set = TileSet(style: style, scale: scroll.zoomScale, region: Self.region)
+        world.insertSubview(set.view, belowSubview: vehicles)
+        set.cover(visible, spare: 0)
+        let old = tiles
+        tiles.append(set)
+        guard !old.isEmpty else { return }
+        set.view.alpha = 0
+        UIView.animate(withDuration: 0.22, delay: 0.04, options: [.allowUserInteraction, .curveEaseInOut]) {
+            set.view.alpha = 1
+        } completion: { _ in
+            old.forEach { $0.view.removeFromSuperview() }
+            self.tiles.removeAll { tile in old.contains { $0 === tile } }
+        }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { world }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { navigated = true }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        tiles.last?.cover(visible, spare: 160 / scroll.zoomScale)
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        vehicles.scale = scroll.zoomScale
+        guard let set = tiles.last, tiles.count == 1 else { return }
+        // Far into a pinch the old names are too large or small to leave until it ends.
+        if !(0.6...1.75).contains(scroll.zoomScale / set.scale) { redraw() }
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        navigated = true
+        if let set = tiles.last, abs(set.scale / scale - 1) > 0.01 { redraw() }
+    }
+
+    // MARK: - Taps
+
+    @objc private func zoomIn(_ gesture: UITapGestureRecognizer) {
+        navigated = true
+        let point = gesture.location(in: world), scale = min(scroll.zoomScale * 2, scroll.maximumZoomScale)
+        let screen = gesture.location(in: self), middle = open(bounds.size)
+        // Keep the tapped spot under the finger.
+        go(to: CGPoint(x: point.x - (screen.x - middle.midX) / scale, y: point.y - (screen.y - middle.midY) / scale), scale: scale, animated: true)
+    }
+
+    @objc private func tap(_ gesture: UITapGestureRecognizer) {
+        guard let content else { return }
+        let point = gesture.location(in: world), scale = scroll.zoomScale
+        func reach(_ other: CGPoint) -> CGFloat { hypot(point.x - other.x, point.y - other.y) * scale }
+        if let marker = markers().min(by: { reach($0.point) < reach($1.point) }), reach(marker.point) <= 20 {
+            onSelect(marker.line.id)
+            return
+        }
+        // Lines share the subway trunk, so tapping it again moves on to the next one.
+        let distances = content.tracks.map { (id: $0.line.id, distance: nearestPoint(to: point, on: $0.points).distance) }
+        guard let closest = distances.map(\.distance).min(), closest * scale <= 18 else {
+            onSelect(nil)
+            return
+        }
+        let candidates = distances.filter { $0.distance <= closest + 1 }.map(\.id)
+        if let index = candidates.firstIndex(where: { $0 == content.selected }) {
+            onSelect(candidates.count > 1 ? candidates[(index + 1) % candidates.count] : nil)
+        } else {
+            onSelect(candidates[0])
+        }
+    }
+
+    // MARK: - Vehicles
+
+    private func markers() -> [Marker] {
+        guard let content else { return [] }
+        return content.motion.markers(at: MapViewport.galleryTime ?? .now, demo: content.demo, focus: riderFocus, selected: content.selected)
+    }
+
+    private func updateLink() {
+        let run = content?.active == true && MapViewport.galleryTime == nil
+        if run, link == nil {
+            let link = CADisplayLink(target: LinkTarget(self), selector: #selector(LinkTarget.fire))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        } else if !run {
+            stop()
+        }
+        link?.preferredFrameRateRange = content?.reduceMotion == true
+            ? CAFrameRateRange(minimum: 1, maximum: 1) : CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    fileprivate func step() {
+        guard placed, let content else { return }
+        vehicles.scale = scroll.zoomScale
+        vehicles.show(markers(), focused: content.selected != nil, names: content.selected == nil ? [] : tiles.last?.plan.names ?? [])
     }
 }
 
-private struct BaseLayer: View, Equatable {
-    let anchor: CGPoint
+/// A display link keeps its target alive, so it gets this instead of the view.
+private final class LinkTarget {
+    weak var view: MapView?
+    init(_ view: MapView) { self.view = view }
+    @MainActor @objc func fire() { view?.step() }
+}
+
+/// The map drawn at one zoom, as a grid of tiles that are added as they come near the screen.
+@MainActor
+private final class TileSet {
+    private static let side: CGFloat = 320
+
+    @Observable
+    final class Grid {
+        var tiles: Set<SIMD2<Int>> = []
+    }
+
     let scale: CGFloat
-    let tracks: [Track]
-    let places: [Place]
-    let location: CGPoint?
-    let selected: String?
-    let quiet: Set<String>
-    let dark: Bool
-    let part: Drawing.Part
-    let detail: Drawing.Detail
+    let plan: Drawing.Plan
+    private let grid = Grid()
+    private let host: UIHostingController<TileGrid>
+    private let region: CGRect
+    var view: UIView { host.view }
 
-    var body: some View {
-        Canvas { context, size in
-            context.translateBy(x: size.width / 2, y: size.height / 2)
-            context.scaleBy(x: scale, y: scale)
-            context.translateBy(x: -anchor.x, y: -anchor.y)
-            Drawing.base(&context, tracks: tracks, places: places, location: location, scale: scale, dark: dark,
-                         selected: selected, quiet: quiet, part: part, detail: detail)
-        }
+    init(style: Drawing.Style, scale: CGFloat, region: CGRect) {
+        self.scale = scale
+        // Overscrolling shows a little beyond the edge.
+        let region = region.insetBy(dx: -400, dy: -400)
+        self.region = region
+        plan = Drawing.Plan(style, scale: scale)
+        host = UIHostingController(rootView: TileGrid(grid: grid, plan: plan, scale: scale, region: region, side: Self.side))
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        host.view.bounds.size = CGSize(width: region.width * scale, height: region.height * scale)
+        host.view.center = CGPoint(x: region.midX, y: region.midY)
+        host.view.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
     }
 
-    nonisolated static func == (a: BaseLayer, b: BaseLayer) -> Bool {
-        a.anchor == b.anchor && a.scale == b.scale && a.location == b.location && a.selected == b.selected && a.quiet == b.quiet && a.dark == b.dark
-            && a.part == b.part && a.detail.from == b.detail.from
-            && a.tracks.map(\.line.id) == b.tracks.map(\.line.id)
-            && a.places.map { "\($0.name)\($0.icon)\($0.lat)\($0.lon)" } == b.places.map { "\($0.name)\($0.icon)\($0.lat)\($0.lon)" }
+    /// `area` and `spare` are in artwork units.
+    func cover(_ area: CGRect, spare: CGFloat) {
+        let unit = Self.side / scale
+        func range(_ area: CGRect) -> (x: ClosedRange<Int>, y: ClosedRange<Int>) {
+            func index(_ value: CGFloat, _ limit: CGFloat) -> Int { Int(floor(min(max(value, 0), limit - 0.01) / unit)) }
+            return (index(area.minX - region.minX, region.width)...index(area.maxX - region.minX, region.width),
+                    index(area.minY - region.minY, region.height)...index(area.maxY - region.minY, region.height))
+        }
+        let near = range(area.insetBy(dx: -spare, dy: -spare))
+        let kept = range(area.insetBy(dx: -spare - unit, dy: -spare - unit))
+        var tiles = grid.tiles.filter { kept.x.contains($0.x) && kept.y.contains($0.y) }
+        for y in near.y { for x in near.x { tiles.insert(SIMD2(x, y)) } }
+        if tiles != grid.tiles { grid.tiles = tiles }
     }
 }
 
-private func - (a: CGSize, b: CGSize) -> CGSize {
-    CGSize(width: a.width - b.width, height: a.height - b.height)
+private struct TileGrid: View {
+    let grid: TileSet.Grid
+    let plan: Drawing.Plan
+    let scale: CGFloat
+    let region: CGRect
+    let side: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(Array(grid.tiles), id: \.self) { tile in
+                Tile(plan: plan, scale: scale, side: side,
+                     origin: CGPoint(x: region.minX + CGFloat(tile.x) * side / scale, y: region.minY + CGFloat(tile.y) * side / scale))
+                    .equatable()
+                    .frame(width: side, height: side)
+                    .offset(x: CGFloat(tile.x) * side, y: CGFloat(tile.y) * side)
+            }
+        }
+    }
+}
+
+private struct Tile: View, Equatable {
+    let plan: Drawing.Plan
+    let scale: CGFloat
+    let side: CGFloat
+    let origin: CGPoint
+
+    var body: some View {
+        Canvas(opaque: true, rendersAsynchronously: true) { context, _ in
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -origin.x, y: -origin.y)
+            Drawing.base(&context, plan: plan, scale: scale)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    nonisolated static func == (a: Tile, b: Tile) -> Bool { a.plan === b.plan && a.origin == b.origin }
 }

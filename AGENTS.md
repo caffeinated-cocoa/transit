@@ -15,7 +15,9 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 - `Transit/Model/Network.swift` is the shared contract. Geographic points use latitude then longitude. Artwork points use x right, y down in a 660 × 700 space, with the wider bay drawn beyond it. Marker angles are clockwise radians from the positive x-axis.
 - `Transit/Map/` owns geometry and Canvas drawing. Avoid work proportional to the whole network during animation. Preserve major turns, consistent lane order and stop order. Use the 22, 24, F, J, K, L, M and N together for visual review.
 - `Tools/parks.py` compiles DataSF park outlines into `Transit/Resources/parks.json`. `Transit/Map/Surroundings.swift` holds scenery outside the city.
-- `Drawing.base` draws shapes and labels as separate layers so `MapViewport` can fade names. Zoom levels live in `Drawing.Detail`.
-- `Transit/Map/VehicleArt.swift` draws the animated layer. `VehicleLayout` sizes and groups vehicles for both drawing and taps.
+- `Drawing.Plan` places every name once for the whole map at stepped zoom levels, never by what is on screen, so panning can't move a label. `MapViewport` draws it in tiles inside a `UIScrollView`.
+- `Transit/Views/VehicleLayer.swift` holds live vehicles as views inside the scrolled map. Minutes appear only on the focused line.
+- `Marker.isNext` marks the closest vehicle each way. A selected line shows only those. Lines over half a mile away fade and show none until selected.
+- `HomePanel` must not recompute or lay out while its height changes; only `Reveal` and `AbovePanel` read `PanelState.height`. Otherwise dragging the sheet loops.
 - `Transit/Realtime/` owns foreground requests, matching and motion. `LiveTransit` schedules every service and holds its failure state. Muni vehicles arrive as `VehicleObservation` positions; BART and Caltrain arrive as `TrainRun` station times. Don't match live trip IDs against bundled timetables: they change with each schedule. Never turn a failed request into simulated service. No live requests in automated tests.
 - `Transit/Views/` owns SwiftUI. The Xcode project synchronizes `Transit/`; keep command-line test entry points under `Tools/`.

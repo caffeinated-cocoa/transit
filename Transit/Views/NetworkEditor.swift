@@ -103,14 +103,14 @@ struct NetworkEditor: View {
                                 Button {
                                     showingPlaces = true
                                 } label: {
-                                    Label("Saved places", systemImage: "mappin.and.ellipse")
+                                    Label("Saved Places", systemImage: "mappin.and.ellipse")
                                         .labelStyle(.titleAndIcon)
                                         .font(.caption.weight(.semibold))
                                         .lineLimit(1)
                                         .fixedSize()
                                 }
                                 .buttonStyle(.bordered)
-                                Button("Use example lines") {
+                                Button("Use Example Lines") {
                                     selected = Set(["22", "24", "F", "J", "K", "L", "M", "N"])
                                         .intersection(Set(lines.map(\.id)))
                                 }
@@ -173,7 +173,7 @@ struct NetworkEditor: View {
                     ContentUnavailableView.search(text: needle)
                 } else if needle.isEmpty {
                     Section {
-                        Button("About and notices") { showingNotices = true }
+                        Button("About and Notices") { showingNotices = true }
                             .foregroundStyle(.secondary)
                     } footer: {
                         Text("Places are saved on this device.")
@@ -182,7 +182,7 @@ struct NetworkEditor: View {
             }
             .listStyle(.insetGrouped)
             .searchable(text: $query, prompt: "Search lines")
-            .navigationTitle("Your network")
+            .navigationTitle("Your Network")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let onCancel {

@@ -9,9 +9,6 @@ final class PanelState {
     enum Level { case collapsed, medium, large }
 
     var level = ProcessInfo.processInfo.arguments.contains("-nearby") ? Level.medium : .collapsed
-    var downtown = true
-    private var placeID: UUID?
-    private var choseOrigin = false
     var showingEditor = false
     var showingPlaces = false
     var showingNotices = false
@@ -21,17 +18,8 @@ final class PanelState {
 
     var presentingSheet: Bool { showingEditor || showingPlaces || showingNotices }
     var expanded: Bool { level != .collapsed }
-
-    /// Nil means the device location. A saved home is used until the rider chooses.
-    func place(places: [Place], locator: Locator) -> Place? {
-        if choseOrigin { return places.first { $0.id == placeID } }
-        return locator.point == nil ? places.first { $0.icon == "house.fill" } : nil
-    }
-
-    func choose(_ id: UUID?) {
-        placeID = id
-        choseOrigin = true
-    }
+    /// Follows the panel as it is dragged.
+    var height: CGFloat = 0
 }
 
 /// Everything that isn't the map: nearby departures, lines, status and settings.
@@ -40,10 +28,10 @@ struct HomePanel: View {
     let locator: Locator
     let live: LiveTransit
     @Bindable var state: PanelState
-    @Binding var selectedLine: String?
+    let selectedLine: String?
+    let onSelect: (Line?) -> Void
     let rowHeight: CGFloat
     @Environment(\.openURL) private var openURL
-    @State private var height: CGFloat = 0
 
     private var services: [LiveTransit.Service] { LiveTransit.services(for: model.selectedLines) }
     private var failed: [LiveTransit.Service] { services.filter { live.failures[$0] != nil } }
@@ -54,42 +42,47 @@ struct HomePanel: View {
         if failed.isEmpty { return "Live" }
         return failed.count == services.count ? "Offline" : "Partly live"
     }
-    private var statusColor: Color {
-        status == "Live" ? .green : (!failed.isEmpty ? .orange : .secondary)
-    }
 
     var body: some View {
-        // Fades the details in as the panel is dragged open.
-        let reveal = min(max((height - rowHeight - 20) / 80, 0), 1)
         TimelineView(.periodic(from: .now, by: 10)) { _ in
             let now = Date.now
-            let boards = boards(at: now)
-            VStack(spacing: 0) {
-                header(boards, now: now)
-                List {
-                    Nearby(locator: locator, places: model.places, state: state,
-                           boards: boards, now: now)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
-                    .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    Group {
-                        lineSection
-                        settingsSection
+            let rows = rows(at: now)
+            ZStack(alignment: .top) {
+                collapsed(rows ?? [], now: now)
+                    .modifier(Reveal(state: state, rowHeight: rowHeight, whenOpen: false))
+                VStack(spacing: 0) {
+                    titleButton.frame(height: 48).padding(.top, 6)
+                    List {
+                        Section {
+                            if let rows {
+                                ForEach(rows) { row in
+                                    LineRow(lines: row.lines, title: row.stop, departures: row, selectedLine: selectedLine, now: now) {
+                                        pick(row)
+                                    }
+                                }
+                            } else {
+                                Button(locator.state == .locating ? "Finding You…" : "Use My Location", systemImage: "location") {
+                                    if locator.state == .denied { state.locationProblem = .denied } else { locator.locate() }
+                                }
+                                .disabled(locator.state == .locating)
+                            }
+                            // The rest stop too far away to list times.
+                            ForEach(farLines(rows ?? [])) { line in
+                                LineRow(lines: [line], title: line.serviceName, departures: nil, selectedLine: selectedLine, now: now) {
+                                    onSelect(selectedLine == line.id ? nil : line)
+                                }
+                            }
+                        }
+                        Section { settings }
                     }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 22, bottom: 4, trailing: 22))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    .listStyle(.insetGrouped)
+                    .contentMargins(.top, 4, for: .scrollContent)
+                    .scrollContentBackground(.hidden)
                 }
-                .listStyle(.plain)
-                .listSectionSpacing(0)
-                .contentMargins(.top, 0, for: .scrollContent)
-                .scrollContentBackground(.hidden)
-                .opacity(reveal)
-                .allowsHitTesting(reveal > 0)
-                .accessibilityHidden(reveal == 0)
+                .modifier(Reveal(state: state, rowHeight: rowHeight, whenOpen: true))
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { state.height = $0 }
         .sheet(isPresented: $state.showingEditor) {
             NetworkEditor(lines: model.lines, selection: model.selection, places: model.places,
                           onSave: { model.save($0, $1); state.showingEditor = false },
@@ -101,7 +94,7 @@ struct HomePanel: View {
         .sheet(isPresented: $state.showingNotices) {
             NoticesView()
         }
-        .alert("Transit data", isPresented: $state.showingStatus) {
+        .alert("Transit Data", isPresented: $state.showingStatus) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(statusMessage)
@@ -124,121 +117,80 @@ struct HomePanel: View {
         }
     }
 
-    private func boards(at now: Date) -> [Departures.Board]? {
-        let origin: (lat: Double, lon: Double)?
-        if let place = state.place(places: model.places, locator: locator) {
-            origin = (place.lat, place.lon)
-        } else {
-            origin = (locator.coordinate ?? model.previewFocus).map { ($0.latitude, $0.longitude) }
-        }
-        return origin.map {
-            Departures.boards(lat: $0.lat, lon: $0.lon, lines: model.selectedLines,
-                              observations: live.demo ? [] : live.observations,
-                              runs: live.demo ? [] : live.recentRuns(at: now), now: now)
-        }
+    /// Nil until there is somewhere to look from.
+    private func rows(at now: Date) -> [Departures.Row]? {
+        let home = model.places.first { $0.icon == "house.fill" }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        guard let origin = locator.coordinate ?? model.previewFocus ?? home else { return nil }
+        return Departures.rows(lat: origin.latitude, lon: origin.longitude, lines: model.selectedLines,
+                               observations: live.demo ? [] : live.observations,
+                               runs: live.demo ? [] : live.recentRuns(at: now), now: now)
     }
 
-    private struct Glance: Identifiable {
-        let line: Line
-        let departure: Date?
-        var id: String { line.id }
+    private var title: String {
+        let atHome = locator.coordinate == nil && model.previewFocus == nil && model.places.contains { $0.icon == "house.fill" }
+        return atHome ? "Near Home" : "Nearby"
     }
 
-    /// Up to three nearby lines: those you can catch soonest, then the closest.
-    private func glances(_ boards: [Departures.Board]?, now: Date) -> [Glance] {
-        let options = (boards ?? []).flatMap(\.options).map { Glance(line: $0.line, departure: $0.catchable(at: now)) }
-        let timed = options.filter { $0.departure != nil }.sorted { $0.departure! < $1.departure! }
-        var seen: Set<String> = []
-        return Array((timed + options.filter { $0.departure == nil }).filter { seen.insert($0.id).inserted }.prefix(3))
-    }
-
-    private func header(_ boards: [Departures.Board]?, now: Date) -> some View {
-        let glances = state.expanded ? [] : glances(boards, now: now)
-        return Button {
+    private var titleButton: some View {
+        Button {
             withAnimation(.snappy) { state.level = state.expanded ? .collapsed : .medium }
         } label: {
-            HStack(spacing: 0) {
-                if glances.isEmpty {
-                    Text("Nearby").font(.headline)
-                }
-                ForEach(glances) { glance in
-                    HStack(spacing: 7) {
-                        LineBadge(line: glance.line, compact: true)
-                        if let departure = glance.departure {
-                            let minutes = Int(departure.timeIntervalSince(now) / 60)
-                            Text(minutes < 1 ? "Now" : "\(minutes) min")
-                                .font(.subheadline.weight(.medium)).monospacedDigit()
-                                .contentTransition(.numericText())
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+            HStack(spacing: 6) {
+                Text(title)
                 // Quiet unless something needs attention.
-                if !failed.isEmpty {
-                    Image(systemName: "wifi.exclamationmark").font(.subheadline).foregroundStyle(.orange)
-                        .padding(.leading, 8)
-                        .accessibilityHidden(true)
-                }
+                if !failed.isEmpty { Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange) }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .padding(.horizontal, 16)
-            // Optically centered below the grabber.
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, minHeight: state.expanded ? 48 : rowHeight, maxHeight: state.expanded ? 48 : rowHeight)
+            .font(.headline)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
         .accessibilityValue(status)
         .accessibilityHint(state.expanded ? "Collapses the panel" : "Expands the panel")
     }
 
-    private var lineSection: some View {
-        Section {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(model.tracks, id: \.line.id) { track in
-                        let selected = selectedLine == track.line.id
-                        Button {
-                            selectedLine = selected ? nil : track.line.id
-                            // Get out of the way of the line just picked.
-                            if !selected { withAnimation(.snappy) { state.level = .collapsed } }
-                        } label: {
-                            LineBadge(line: track.line)
-                                .padding(3)
-                                .overlay { if selected { Capsule().stroke(Color.primary, lineWidth: 2) } }
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(track.line.serviceName == track.line.serviceBadge
-                                            ? track.line.serviceName
-                                            : "\(track.line.serviceBadge), \(track.line.serviceName)")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
+    /// The closest lines and their next departures.
+    @ViewBuilder private func collapsed(_ rows: [Departures.Row], now: Date) -> some View {
+        Group {
+            if rows.isEmpty {
+                titleButton
+            } else {
+                NearbyStrip(rows: rows, selectedLine: selectedLine, now: now, onPick: pick)
+                    .padding(.leading, 22)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAction(named: "Expand panel") { state.level = .medium }
             }
-            .scrollIndicators(.hidden)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        // Optically centered below the grabber.
+        .padding(.top, 10)
+        .frame(height: rowHeight)
+    }
+
+    private func farLines(_ rows: [Departures.Row]) -> [Line] {
+        let near = Set(rows.flatMap(\.lines).map(\.id))
+        return model.tracks.map(\.line).filter { line in
+            !near.contains(line.id) && !(line.mode == "bart" && rows.contains { $0.lines[0].mode == "bart" })
         }
     }
 
-    private var settingsSection: some View {
-        Section {
-            Button {
-                state.showingStatus = true
-            } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(statusColor).frame(width: 8, height: 8)
-                    Text(status)
-                    if let lastUpdate { Text("· \(lastUpdate, style: .time)").foregroundStyle(.secondary) }
-                }
+    /// Picks the row's next line to leave. Tapping again moves on to the others that share the platform.
+    private func pick(_ row: Departures.Row) {
+        guard let index = row.lines.firstIndex(where: { $0.id == selectedLine }) else { return onSelect(row.next) }
+        onSelect(row.lines.count > 1 ? row.lines[(index + 1) % row.lines.count] : nil)
+    }
+
+    @ViewBuilder private var settings: some View {
+        Button("Edit Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
+        Button("Saved Places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
+        Button("About", systemImage: "info.circle") { state.showingNotices = true }
+        Button { state.showingStatus = true } label: {
+            LabeledContent("Transit Data") {
+                Text(lastUpdate.map { "\(status), \($0.formatted(date: .omitted, time: .shortened))" } ?? status)
             }
-            Button("Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
-            Button("Saved places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
-            Button("About and notices", systemImage: "info.circle") { state.showingNotices = true }
+            .foregroundStyle(.primary)
         }
-        .foregroundStyle(.primary)
     }
 
     private var statusMessage: String {
@@ -247,5 +199,20 @@ struct HomePanel: View {
         if services.contains(.muni) { parts.append("Muni positions come from 511.") }
         if services.contains(where: { $0 != .muni }) { parts.append("BART and Caltrain positions are estimated from station times.") }
         return parts.joined(separator: "\n")
+    }
+}
+
+/// Fades between the collapsed and open panel as it is dragged. Only this reads the changing
+/// height, and it never affects layout: that would move the panel under the finger again.
+private struct Reveal: ViewModifier {
+    let state: PanelState
+    let rowHeight: CGFloat
+    let whenOpen: Bool
+
+    func body(content: Content) -> some View {
+        let open = min(max((state.height - rowHeight - 20) / 80, 0), 1)
+        content
+            .opacity(whenOpen ? open : 1 - open)
+            .accessibilityHidden(whenOpen ? open == 0 : open > 0)
     }
 }

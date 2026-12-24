@@ -1,68 +1,89 @@
 import Foundation
 
-/// Pure, on-device departure lookup. Walking figures are deliberately rough.
+/// Pure, on-device departure lookup.
 enum Departures {
-    struct Option: Identifiable {
-        let line: Line
-        let destination: String
-        let times: [Date]
-        let walkMinutes: Int
-        var id: String { "\(line.id):\(destination)" }
+    struct Departure: Equatable {
+        let line: String
+        let time: Date
+    }
 
-        /// The first departure that the walking estimate says can be reached.
-        func catchable(at now: Date) -> Date? {
-            times.first { $0.timeIntervalSince(now) >= Double(walkMinutes * 60) }
+    /// One line at its closest stop, or the Metro lines that share a platform.
+    struct Row: Identifiable {
+        let lines: [Line]
+        let stop: String
+        let metres: Double
+        let inbound: [Departure]
+        /// For a shared platform, the next train of each line, since they part ways.
+        let outbound: [Departure]
+        var id: String { lines.map(\.id).joined(separator: "+") }
+        /// The line of the next departure either way.
+        var next: Line {
+            let first = (inbound + outbound).min { $0.time < $1.time }
+            return lines.first { $0.id == first?.line } ?? lines[0]
         }
     }
 
-    /// One boarding point, with only the lines that travel the same way from it.
-    struct Board: Identifiable {
-        let id: String
-        let name: String
-        let downtown: Bool
-        let walkMinutes: Int
-        let options: [Option]
+    static let radius = 1_200.0 // straight-line metres, a little farther than the map keeps lines bright
+
+    /// Ordered by place, not time, so that rows stay put as times change.
+    static func rows(lat: Double, lon: Double, lines: [Line],
+                     observations: [VehicleObservation], runs: [TrainRun] = [], now: Date) -> [Row] {
+        struct Side {
+            let stop: Stop
+            let metres: Double
+            let times: [Departure]
+        }
+        struct Service {
+            let line: Line
+            var inbound: Side?
+            var outbound: Side?
+            var closest: Side { [inbound, outbound].compactMap { $0 }.min { $0.metres < $1.metres }! }
+        }
+        let bart = lines.first { $0.mode == "bart" }?.id
+        let services = lines.compactMap { line -> Service? in
+            guard line.mode != "bart" || line.id == bart else { return nil }
+            let rail = line.mode == "bart" || line.mode == "train"
+            func side(_ direction: Int) -> Side? {
+                guard line.patterns.indices.contains(direction) else { return nil }
+                // Nobody boards at a final stop, but trains continue past the map.
+                guard let (stop, distance) = line.patterns[direction].stops.dropLast(rail ? 0 : 1)
+                    .map({ ($0, metres(lat, lon, $0)) }).min(by: { $0.1 < $1.1 }), distance <= radius else { return nil }
+                let times = rail ? times(line: line, direction: direction, stop: stop, runs: runs, now: now)
+                    : times(line: line, direction: direction, stop: stop, observations: observations, now: now)
+                return Side(stop: stop, metres: distance, times: times.map { Departure(line: line.id, time: $0) })
+            }
+            let inbound = line.inboundPattern
+            let service = Service(line: line, inbound: side(inbound), outbound: side(1 - inbound))
+            return service.inbound == nil && service.outbound == nil ? nil : service
+        }
+        // Inbound from one Metro platform, whichever train comes first will do.
+        let groups = Dictionary(grouping: services) { service in
+            ["J", "K", "L", "M", "N"].contains(service.line.id) && service.inbound != nil
+                ? "stop:" + service.inbound!.stop.id : "line:" + service.line.id
+        }
+        let rows = groups.values.map { group in
+            let group = group.sorted { $0.line.id < $1.line.id }
+            let closest = group.map(\.closest).min { $0.metres < $1.metres }!
+            let inbound = group.flatMap { $0.inbound?.times ?? [] }
+            let outbound = group.flatMap { ($0.outbound?.times ?? []).prefix(group.count > 1 ? 1 : 3) }
+            return Row(lines: group.map(\.line), stop: displayName(closest.stop.name), metres: closest.metres,
+                       inbound: Array(inbound.sorted { $0.time < $1.time }.prefix(3)),
+                       outbound: outbound.sorted { $0.time < $1.time })
+        }
+        return roughlyByDistance(rows)
     }
 
-    static let radius = 900.0 // straight-line metres
-
-    static func boards(lat: Double, lon: Double, lines: [Line],
-                       observations: [VehicleObservation], runs: [TrainRun] = [], now: Date) -> [Board] {
-        var groups: [String: (stop: Stop, downtown: Bool, walk: Int, options: [Option])] = [:]
-        let bart = lines.first { $0.mode == "bart" }?.id
-        for line in lines where line.mode != "bart" || line.id == bart {
-            let rail = line.mode == "bart" || line.mode == "train"
-            for (direction, pattern) in line.patterns.enumerated() {
-                // Nobody boards at a final stop, but trains continue past the map.
-                let nearest = pattern.stops.indices.dropLast(rail ? 0 : 1)
-                    .map { ($0, metres(lat, lon, pattern.stops[$0])) }
-                    .min { $0.1 < $1.1 }
-                guard let (index, distance) = nearest, distance <= radius else { continue }
-                let stop = pattern.stops[index]
-                let downtown = !isDowntown(stop) && pattern.stops[(index + 1)...].contains(where: isDowntown)
-                // A shared next stop prevents lines that split here from being mixed.
-                let following = index + 1 < pattern.stops.count ? pattern.stops[index + 1].id : "\(line.id):\(direction)"
-                let key = downtown ? "\(stop.id):downtown" : "\(stop.id):\(following)"
-                let walk = walkMinutes(distance)
-                let option = Option(line: line,
-                                    destination: line.mode == "train" && direction == 1 ? "Southbound" : pattern.destination,
-                                    times: rail
-                                        ? times(line: line, direction: direction, stop: stop, runs: runs, now: now)
-                                        : times(line: line, direction: direction, stop: stop,
-                                                observations: observations, now: now),
-                                    walkMinutes: walk)
-                groups[key, default: (stop, downtown, walk, [])].options.append(option)
+    /// Closest first, but stops within a quarter mile of each other count as equally close and go by name.
+    static func roughlyByDistance(_ rows: [Row]) -> [Row] {
+        var groups: [[Row]] = []
+        for row in rows.sorted(by: { ($0.metres, $0.id) < ($1.metres, $1.id) }) {
+            if let first = groups.last?.first, row.metres - first.metres <= 400 {
+                groups[groups.count - 1].append(row)
+            } else {
+                groups.append([row])
             }
         }
-        func rank(_ option: Option) -> Date { option.catchable(at: now) ?? .distantFuture }
-        return groups.map { key, group in
-            Board(id: key, name: displayName(group.stop.name), downtown: group.downtown,
-                  walkMinutes: group.walk,
-                  options: group.options.sorted { (rank($0), $0.line.id) < (rank($1), $1.line.id) })
-        }
-        .sorted {
-            (rank($0.options[0]), $0.walkMinutes, $0.id) < (rank($1.options[0]), $1.walkMinutes, $1.id)
-        }
+        return groups.flatMap { $0.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending } }
     }
 
     static func times(line: Line, direction: Int, stop: Stop,
@@ -91,11 +112,6 @@ enum Departures {
             .sorted().prefix(4))
     }
 
-    /// Adds 30% for street detours and assumes 1.2 m/s, rounding up.
-    static func walkMinutes(_ metres: Double) -> Int {
-        max(1, Int((metres * 1.3 / 1.2 / 60).rounded(.up)))
-    }
-
     static func displayName(_ name: String) -> String {
         var result = name
         if result.hasPrefix("Metro ") { result.removeFirst(6) }
@@ -105,12 +121,13 @@ enum Departures {
         for suffix in [" Northbound", " Southbound", " Caltrain", " Station"] where result.hasSuffix(suffix) {
             result.removeLast(suffix.count)
         }
-        return result.replacingOccurrences(of: "Right Of Way/", with: "")
-    }
-
-    /// Union Square through the Ferry Building.
-    private static func isDowntown(_ stop: Stop) -> Bool {
-        (37.783...37.797).contains(stop.lat) && (-122.409 ... -122.390).contains(stop.lon)
+        result = result.replacingOccurrences(of: "Right Of Way/", with: "").replacingOccurrences(of: " Street / ", with: " St ")
+        // Corners go by their short names, as on the map.
+        let corner = result.components(separatedBy: " & ")
+        guard corner.count == 2 else { return result }
+        return corner.map { name in
+            [" St", " Ave", " Blvd"].first { name.hasSuffix($0) }.map { String(name.dropLast($0.count)) } ?? name
+        }.joined(separator: " & ")
     }
 
     private static func metres(_ lat: Double, _ lon: Double, _ stop: Stop) -> Double {

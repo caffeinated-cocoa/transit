@@ -119,9 +119,9 @@ extension Schematic {
         Street("Divisadero St", [(269, 182), (269, 392)], major: true),
         Street("Castro St", [(269, 392), (269, 535)]),
         Street("Van Ness Ave", [(380, 125), (380, 330)], major: true),
-        Street("19th Ave", [(120, 398), (120, 650)], major: true),
+        Street("19th Ave", [(170, 106), (152, 178), (120, 222), (120, 650)], major: true),
         Street("The Embarcadero", [(370, 95), (475, 95), (556, 176), (556, 300), (508, 348)]),
-        Street("3rd St", [(505, 300), (545, 340), (545, 500), (520, 525), (520, 590), (470, 640), (470, 682)]),
+        Street("3rd St", [(505, 300), (545, 340), (545, 500), (520, 525), (520, 590), (470, 640), (470, 682)], major: true),
         Street("16th St", [(250, 462), (525, 462)]),
         Street("Fillmore St", [(310, 135), (310, 320)]),
         Street("Church St", [(345, 368), (345, 580)]),
@@ -218,9 +218,6 @@ extension Schematic {
         ]), radius: 14, closed: true),
     ]
 
-    /// Dashed line between San Francisco and the peninsula.
-    static let countyLine = points([(30, 682), (517, 682)])
-
     static let parks = [
         // The Golden Gate shore, Lyon Street, West Pacific and Lake Street.
         Park(name: "Presidio", points: soften(points([
@@ -288,6 +285,9 @@ extension Schematic {
         }
     }
 
+    /// Around Castro station, best first.
+    static let castroFlagSpots = points([(290, 456), (250, 446), (292, 474), (250, 462), (246, 410), (236, 446)])
+
     static let neighborhoods = [
         MapLabel(name: "MARINA", point: point(344, 132)),
         MapLabel(name: "RICHMOND", point: point(112, 292)),
@@ -302,16 +302,16 @@ extension Schematic {
         MapLabel(name: "BAYVIEW", point: point(550, 535)),
     ]
 
-    /// A few sights, and no more.
+    /// A few sights in each part of the city. One gives way where it would crowd a line or a stop.
     static let landmarks = [
         MapLabel(name: "Alcatraz", point: point(442, 54)),
-        MapLabel(name: "Palace of Fine Arts", point: point(281, 146), icon: "building.columns.fill"),
+        MapLabel(name: "Palace of\nFine Arts", point: point(281, 146), icon: "building.columns.fill"),
         MapLabel(name: "Coit Tower", point: point(430, 130), icon: "binoculars.fill"),
         MapLabel(name: "Ferry Building", point: point(552, 196), icon: "ferry.fill"),
         MapLabel(name: "Oracle Park", point: point(574, 330), icon: "baseball.fill"),
         MapLabel(name: "Sutro Baths", point: point(58, 230), icon: "water.waves"),
-        MapLabel(name: "Conservatory of Flowers", point: point(184, 362), icon: "camera.macro"),
-        MapLabel(name: "Twin Peaks", point: point(248, 506), icon: "mountain.2.fill"),
+        MapLabel(name: "Conservatory\nof Flowers", point: point(184, 362), icon: "camera.macro"),
+        MapLabel(name: "Twin\nPeaks", point: point(248, 506), icon: "mountain.2.fill"),
         // The east side.
         MapLabel(name: "Vermont St", point: point(478, 518),
                  icon: "point.bottomleft.forward.to.point.topright.scurvepath.fill"),
@@ -320,6 +320,15 @@ extension Schematic {
         MapLabel(name: "Heron’s Head", point: point(586, 553), icon: "bird.fill"),
         MapLabel(name: "McLaren Park", point: point(405, 642), icon: "music.note"),
         MapLabel(name: "Candlestick", point: point(534, 652), icon: "wind"),
+        MapLabel(name: "Cow Palace", point: point(398, 692), icon: "ticket.fill"),
+        // The middle and the west.
+        MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
+        MapLabel(name: "Lombard St", point: point(376, 150), icon: "car.fill"),
+        MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
+        MapLabel(name: "Windmills", point: point(52, 340), icon: "fan.fill"),
+        MapLabel(name: "Moraga Steps", point: point(166, 494), icon: "stairs"),
+        MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),
+        MapLabel(name: "Fort Funston", point: point(56, 690), icon: "paperplane.fill"),
     ]
 
     // A monotone base grid gives the overall shape; nearby surveyed

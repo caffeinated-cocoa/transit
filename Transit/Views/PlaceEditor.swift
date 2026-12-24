@@ -83,7 +83,6 @@ struct PlaceEditor: View {
                 if search.query.isEmpty {
                     Section {
                         ContactCardButton { found, _ in places.replaceByIcon(found) }
-                            .frame(maxWidth: .infinity)
                     }
                 }
                 if search.outsideSanFrancisco {
@@ -98,7 +97,7 @@ struct PlaceEditor: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Saved places")
+            .navigationTitle("Saved Places")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search.query, prompt: "Address or place")
             .toolbar {
@@ -137,7 +136,7 @@ struct PlaceEditor: View {
                     .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("Edit place")
+            .navigationTitle("Edit Place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

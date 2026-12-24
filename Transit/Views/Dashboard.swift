@@ -2,12 +2,6 @@ import SwiftUI
 import CoreLocation
 
 struct Dashboard: View {
-    private struct VehicleDetail: Equatable {
-        let id = UUID()
-        let service: String
-        let text: String
-    }
-
     let model: TransitModel
     let locator: Locator
     @Environment(\.scenePhase) private var phase
@@ -15,15 +9,14 @@ struct Dashboard: View {
     @State private var live: LiveTransit
     @State private var panel = PanelState()
     @State private var selectedLine: String?
-    @State private var vehicle: VehicleDetail?
-    @State private var recenter = 0
+    @State private var move = MapViewport.Move()
     @State private var awaitingFix = false
     /// Nil until the first layout is known.
     @State private var usesCard: Bool?
-    @ScaledMetric private var scaledRowHeight: CGFloat = 58
+    @ScaledMetric private var scaledRowHeight: CGFloat = 102
 
     private let cardWidth: CGFloat = 320
-    private var rowHeight: CGFloat { min(scaledRowHeight, 92) }
+    private var rowHeight: CGFloat { min(scaledRowHeight, 150) }
 
     init(model: TransitModel, locator: Locator) {
         self.model = model
@@ -53,10 +46,10 @@ struct Dashboard: View {
     var body: some View {
         GeometryReader { geometry in
             let card = usesCard == true
+            let screen = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
             let leading = card ? geometry.safeAreaInsets.leading + cardWidth + 16 : 0
-            // Bubbles stay clear of the location button: beside it in landscape, below it in portrait.
-            let insets = EdgeInsets(top: geometry.safeAreaInsets.top + (card ? 0 : 56), leading: leading,
-                                    bottom: card ? 0 : rowHeight + geometry.safeAreaInsets.bottom,
+            let insets = EdgeInsets(top: geometry.safeAreaInsets.top + (selectedLine == nil ? 8 : 56), leading: leading,
+                                    bottom: card ? 0 : panel.expanded ? screen / 2 : rowHeight + geometry.safeAreaInsets.bottom,
                                     trailing: card ? geometry.safeAreaInsets.trailing + 64 : 0)
             ZStack {
                 MapViewport(
@@ -67,9 +60,8 @@ struct Dashboard: View {
                     motion: live.motion,
                     demo: live.demo,
                     selectedLine: $selectedLine,
-                    recenter: recenter,
-                    insets: insets,
-                    onVehicle: show
+                    move: move,
+                    insets: insets
                 )
                 .id(model.selection.sorted().joined(separator: ","))
                 .ignoresSafeArea()
@@ -77,16 +69,14 @@ struct Dashboard: View {
             .overlay(alignment: .top) {
                 if let selectedLine, let line = model.tracks.first(where: { $0.line.id == selectedLine })?.line {
                     pill(line)
-                        // Clear of the location button, and of the card in landscape.
-                        .padding(.leading, card ? cardWidth + 16 : 68)
-                        .padding(.trailing, 68)
+                        .padding(.leading, card ? cardWidth + 16 : 16)
+                        .padding(.trailing, 16)
                         .padding(.top, 8)
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                locationButton
+            .overlay(alignment: .bottomTrailing) {
+                AbovePanel(state: panel, resting: card ? nil : rowHeight, limit: screen * 0.6) { locationButton }
                     .padding(.trailing, 16)
-                    .padding(.top, 8)
             }
             .overlay(alignment: .bottomLeading) {
                 if card {
@@ -112,19 +102,10 @@ struct Dashboard: View {
             live.show(model.tracks)
             if let id = selectedLine { selectedLine = Self.trackID(id, model: model) }
         }
-        .onChange(of: selectedLine) {
-            let service = model.tracks.first { $0.line.id == selectedLine }?.line.serviceName
-            if vehicle?.service != service { vehicle = nil }
-        }
-        // A tapped vehicle's minutes go stale quickly.
-        .task(id: vehicle?.id) {
-            guard vehicle != nil, (try? await Task.sleep(for: .seconds(20))) != nil else { return }
-            vehicle = nil
-        }
         .onChange(of: fixKey) {
             guard awaitingFix, locator.coordinate != nil else { return }
             awaitingFix = false
-            recenter += 1
+            go(.rider)
         }
         .onChange(of: locator.state) {
             guard awaitingFix, locator.state == .denied || locator.state == .unavailable else { return }
@@ -143,7 +124,20 @@ struct Dashboard: View {
 
     private var homePanel: some View {
         HomePanel(model: model, locator: locator, live: live, state: panel,
-                  selectedLine: $selectedLine, rowHeight: rowHeight)
+                  selectedLine: selectedLine, onSelect: focus(on:), rowHeight: rowHeight)
+    }
+
+    private func go(_ target: MapViewport.Move.Target) {
+        move = .init(id: move.id + 1, target: target)
+    }
+
+    /// Shows a line picked in the panel, together with the rider and what's coming.
+    private func focus(on line: Line?) {
+        selectedLine = line.flatMap { Self.trackID($0.id, model: model) }
+        guard selectedLine != nil else { return }
+        // Leave the map in view above the panel.
+        if usesCard == false, panel.level == .large { withAnimation(.snappy) { panel.level = .medium } }
+        go(.line)
     }
 
     private var portraitSheet: some View {
@@ -206,12 +200,12 @@ struct Dashboard: View {
     private var locationButton: some View {
         Button {
             guard locator.enabled else {
-                recenter += 1
+                go(.rider)
                 return
             }
             locator.locate()
             if locator.coordinate != nil {
-                recenter += 1
+                go(.rider)
             } else if locator.state == .denied {
                 panel.locationProblem = .denied
             } else {
@@ -232,10 +226,11 @@ struct Dashboard: View {
         HStack(spacing: 8) {
             LineBadge(line: line)
                 .accessibilityHidden(true)
-            Text(vehicle?.text ?? line.serviceName)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(3)
-                .accessibilityLabel(vehicle.map { "\(line.serviceBadge) \($0.text)" } ?? line.serviceName)
+            if line.serviceName != line.serviceBadge {
+                Text(line.serviceName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
             Button {
                 selectedLine = nil
             } label: {
@@ -254,20 +249,22 @@ struct Dashboard: View {
         .padding(.vertical, 5)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
+}
 
-    private func show(_ group: VehicleLayout.Group) {
-        let text = Dictionary(grouping: group.members, by: \.destination)
-            .sorted { $0.key < $1.key }
-            .map { destination, members in
-                var text = destination.isEmpty ? "Direction unavailable" : "To \(destination)"
-                if members.count > 1 { text = "\(members.count) × \(text)" }
-                if let arrival = members.compactMap(\.arrival).min(by: { $0.minutes < $1.minutes }) {
-                    text += arrival.minutes < 1 ? " · Now" : " · \(arrival.minutes) min"
-                }
-                return text
-            }
-            .joined(separator: "\n")
-        vehicle = VehicleDetail(service: group.anchor.line.serviceName, text: text)
-        AccessibilityNotification.Announcement("\(group.anchor.line.serviceBadge) \(text)").post()
+/// Rides just above the panel, and fades once that fills the screen. It is a view of its own
+/// so that dragging the panel doesn't update the map.
+private struct AbovePanel<Content: View>: View {
+    let state: PanelState
+    /// The collapsed panel's height, or nil when the panel is off to the side.
+    let resting: CGFloat?
+    let limit: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let height = resting.map { max($0, state.height) } ?? 0
+        content
+            .padding(.bottom, min(height, limit) + 12)
+            .opacity(height > limit ? 0 : 1)
+            .animation(.easeOut(duration: 0.15), value: height > limit)
     }
 }

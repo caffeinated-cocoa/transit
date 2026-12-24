@@ -17,9 +17,11 @@ extension [Place] {
 /// Lets the rider pick their own card and turns its addresses into places.
 /// The system picker needs no permission, and the contact is not kept.
 struct ContactCardButton: View {
+    var title = "Fill In from Contacts…"
+    /// Fills the width, for setup screens.
+    var wide = false
     /// Preview launches show the picker but ignore what was picked.
     var discards = false
-    var prominent = false
     /// Called with the places found, and whether anything was skipped.
     let onImport: ([Place], Bool) -> Void
 
@@ -28,19 +30,14 @@ struct ContactCardButton: View {
     @State private var message: String?
 
     var body: some View {
-        VStack(spacing: 10) {
-            if prominent {
-                button.buttonStyle(.glassProminent).controlSize(.large)
-            } else {
-                button.buttonStyle(.borderless)
-            }
+        VStack(alignment: wide ? .center : .leading, spacing: 6) {
             if let message {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(message).font(.footnote).foregroundStyle(.secondary)
             }
+            Button { picking = true } label: {
+                Text(working ? "Finding Addresses…" : title).frame(maxWidth: wide ? .infinity : nil)
+            }
+            .disabled(working)
         }
         .background {
             ContactPicker(isPresented: $picking) { contact in
@@ -49,16 +46,6 @@ struct ContactCardButton: View {
             }
             .accessibilityHidden(true)
         }
-    }
-
-    private var button: some View {
-        Button {
-            picking = true
-        } label: {
-            Label(working ? "Finding addresses…" : "Use my contact card", systemImage: "person.crop.circle")
-                .frame(maxWidth: prominent ? .infinity : nil)
-        }
-        .disabled(working)
     }
 
     private func add(_ contact: CNContact) {

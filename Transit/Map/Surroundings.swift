@@ -122,19 +122,16 @@ extension Drawing {
     }
 
     /// Green space, water and relief beyond the city. Goes over the land.
-    static func surroundings(_ context: inout GraphicsContext, dark: Bool) {
-        let land = rgb(dark ? 0x22292A : 0xFCFAF3)
-        let park = rgb(dark ? 0x293D34 : 0xE7EEDC)
-        let edge = rgb(dark ? 0x3A4A3C : 0xD8E5CE)
-        context.stroke(Scenery.seam, with: .color(land), style: StrokeStyle(lineWidth: 4, lineJoin: .round))
-        for shape in Scenery.parks {
-            context.stroke(shape, with: .color(edge), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
-            context.fill(shape, with: .color(park))
+    static func surroundings(_ context: inout GraphicsContext, visible: CGRect, ink: Ink) {
+        context.stroke(Scenery.seam, with: .color(ink.land), style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+        for shape in Scenery.parks where shape.touches(visible) {
+            context.stroke(shape, with: .color(ink.parkEdge), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+            context.fill(shape, with: .color(ink.park))
         }
-        context.stroke(Scenery.ridges, with: .color(edge), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-        for lake in Scenery.lakes {
-            context.fill(lake, with: .color(rgb(dark ? 0x142C37 : 0xDEF0F3)))
-            context.stroke(lake, with: .color(rgb(dark ? 0x385153 : 0xBFDADD)), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+        if Scenery.ridges.touches(visible) { context.stroke(Scenery.ridges, with: .color(ink.parkEdge), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round)) }
+        for lake in Scenery.lakes where lake.touches(visible) {
+            context.fill(lake, with: .color(ink.water))
+            context.stroke(lake, with: .color(ink.shore), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
         }
     }
 }
