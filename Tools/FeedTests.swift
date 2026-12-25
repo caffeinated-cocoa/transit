@@ -7,6 +7,7 @@ struct FeedTests {
         try decodeEmptyAndFailure()
         try await missingKey()
         try await rollingBudget()
+        try tripTimes()
         print("Feed tests passed")
     }
 
@@ -30,6 +31,7 @@ struct FeedTests {
                         "PublishedLineName": "Geary Rapid",
                         "DestinationName": "Point Lobos",
                         "VehicleRef": "031234",
+                        "FramedVehicleJourneyRef": {"DataFrameRef": "2026-12-24", "DatedVehicleJourneyRef": "123_M31"},
                         "VehicleLocation": {"Latitude": 37.7805, "Longitude": "-122.4269"},
                         "Bearing": "271.5",
                         "MonitoredCall": {
@@ -102,7 +104,7 @@ struct FeedTests {
         precondition(vehicles.count == 3)
         let bus = vehicles[0]
         precondition(bus.id == "031234" && bus.line == "38R" && bus.destination == "Point Lobos")
-        precondition(bus.lat == 37.7805 && bus.lon == -122.4269 && bus.bearing == 271.5 && bus.directionIndex == 0)
+        precondition(bus.lat == 37.7805 && bus.lon == -122.4269 && bus.bearing == 271.5 && bus.directionIndex == 0 && bus.trip == "123_M31")
         precondition(bus.timestamp == date("2026-12-24T18:03:41Z").addingTimeInterval(0.125))
         precondition(bus.predictions == [
             "15419": date("2026-12-24T18:04:30Z"),
@@ -169,6 +171,8 @@ struct FeedTests {
         }
 
         let reopened = VehicleFeed.RequestBudget(fileURL: file)
+        let allowance = await reopened.allowance(at: boundary.addingTimeInterval(-60))
+        precondition(allowance == (0, 60), "None are left until the oldest is an hour old")
         do {
             try await reopened.reserve(at: boundary.addingTimeInterval(-1))
             preconditionFailure("The 61st call was admitted")
@@ -182,6 +186,29 @@ struct FeedTests {
         } catch VehicleFeed.Failure.rateLimited(let retryAt) {
             precondition(retryAt == boundary.addingTimeInterval(300))
         }
+    }
+
+    static func tripTimes() throws {
+        func varint(_ value: Int) -> [UInt8] { value < 128 ? [UInt8(value)] : [UInt8(value & 127) | 128] + varint(value >> 7) }
+        func field(_ number: Int, _ bytes: [UInt8]) -> [UInt8] { [UInt8(number << 3 | 2)] + varint(bytes.count) + bytes }
+        func number(_ number: Int, _ value: Int) -> [UInt8] { [UInt8(number << 3)] + varint(value) }
+        func call(_ stop: String, _ event: Int, _ time: Int, relationship: Int = 0) -> [UInt8] {
+            field(2, number(1, 5) + field(event, number(1, 60) + number(2, time)) + field(4, Array(stop.utf8)) + number(5, relationship))
+        }
+        let trip = field(1, field(1, Array("trip".utf8)) + field(5, Array("N".utf8)))
+        let update = trip + call("15417", 2, 1_000_300) + call("14447", 3, 1_000_600) + call("15731", 2, 1_000_400, relationship: 1)
+        let data = field(1, field(1, Array("1.0".utf8)) + number(3, 1_000_000)) + field(2, field(1, [65]) + field(3, update))
+        let now = Date(timeIntervalSince1970: 1_000_010)
+        let times = try TripTimes(Data(data))
+        precondition(times.trips == ["trip": ["15417": Date(timeIntervalSince1970: 1_000_300), "14447": Date(timeIntervalSince1970: 1_000_600)]],
+                     "Read arrivals and departures, but not skipped stops")
+        func vehicle(_ trip: String?, _ predictions: [String: Date] = [:]) -> VehicleObservation {
+            VehicleObservation(id: "1", line: "N", lat: 0, lon: 0, destination: "", bearing: nil, timestamp: now, predictions: predictions, trip: trip)
+        }
+        let filled = times.fill([vehicle("trip"), vehicle("trip", ["14447": now]), vehicle("other"), vehicle(nil)], at: now)
+        precondition(filled.map(\.predictions.count) == [2, 1, 0, 0] && filled[1].predictions["14447"] == now, "A vehicle's own times are fresher")
+        precondition(times.fill([vehicle("trip")], at: now.addingTimeInterval(400))[0].predictions.isEmpty, "Old times aren't used")
+        for bad in [Data("<html>".utf8), Data(data.dropLast(2)), Data()] { precondition((try? TripTimes(bad)) == nil) }
     }
 
     private static func date(_ value: String) -> Date {

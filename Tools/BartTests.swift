@@ -191,6 +191,7 @@ struct BartTests {
             _ = try BartFeed.decode(data, now: now)
             preconditionFailure("\(label) decoded without error")
         } catch BartFeed.Failure.invalidPayload {
+        } catch Wire.Failure.malformed {
         } catch {
             preconditionFailure("\(label) threw \(error) instead of invalidPayload")
         }

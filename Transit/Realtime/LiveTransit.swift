@@ -31,6 +31,11 @@ final class LiveTransit {
     /// Every line, as vehicles on one tell how long the others take.
     @ObservationIgnored private let allLines: [Line]
     @ObservationIgnored private var travelTimes = TravelTimes()
+    @ObservationIgnored private var tripTimes: TripTimes?
+    /// Whether there are requests to spare, or they have to last.
+    @ObservationIgnored private var isSaving = false
+    /// Vehicles leave the map two minutes after their last position.
+    nonisolated private static let savingInterval: TimeInterval = 100
 
     init(tracks: [Track], lines: [Line], preview: Bool) {
         allLines = lines
@@ -73,28 +78,36 @@ final class LiveTransit {
         guard !demo else { return }
         await withTaskGroup(of: Void.self) { group in
             for service in services {
-                group.addTask { await self.poll(service, interval: Self.interval(service, among: services)) }
+                group.addTask { await self.poll(service, among: services) }
             }
         }
     }
 
-    /// Muni and Caltrain share 511's limit of 60 requests an hour.
-    private static func interval(_ service: Service, among services: [Service]) -> TimeInterval {
+    private func interval(_ service: Service) -> TimeInterval {
         switch service {
-        case .muni: services.contains(.caltrain) ? 76 : 61
+        case .muni: isSaving ? Self.savingInterval : 61
         case .bart: 30
         case .caltrain: 301
         }
     }
 
-    private func poll(_ service: Service, interval: TimeInterval) async {
+    /// Muni's two feeds and Caltrain share 511's limit of 60 requests an hour. Both feeds every minute would use that
+    /// up in half an hour, so near the end positions come less often and times not at all.
+    nonisolated static func shouldSave(left: Int, wait: TimeInterval, caltrain: Bool) -> Bool {
+        // Nobody watches for an hour, so 20 more minutes are enough.
+        let wait = min(wait, 1_200)
+        return Double(left - 2) < wait / savingInterval + (caltrain ? wait / 301 : 0)
+    }
+
+    private func poll(_ service: Service, among services: [Service]) async {
         while !Task.isCancelled {
+            let interval = interval(service)
             let delay = attempts[service]?.addingTimeInterval(interval).timeIntervalSinceNow ?? 0
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard !Task.isCancelled else { return }
             attempts[service] = .now
             do {
-                try await refresh(service)
+                try await refresh(service, among: services)
                 updates[service] = .now
                 failures[service] = nil
             } catch {
@@ -113,10 +126,16 @@ final class LiveTransit {
         }
     }
 
-    private func refresh(_ service: Service) async throws {
+    private func refresh(_ service: Service, among services: [Service]) async throws {
         switch service {
         case .muni:
-            let vehicles = try await feed.fetch(key: key)
+            let allowance = await feed.allowance()
+            isSaving = Self.shouldSave(left: allowance.left, wait: allowance.wait, caltrain: services.contains(.caltrain))
+            // Without new times, the last ones and then estimates fill in.
+            async let times = isSaving ? nil : try? feed.fetchTimes(key: key)
+            var vehicles = try await feed.fetch(key: key)
+            if let times = await times { tripTimes = times }
+            if let tripTimes { vehicles = tripTimes.fill(vehicles, at: .now) }
             let result = Estimates.fill(vehicles, lines: allLines, times: &travelTimes)
             try Task.checkCancellation()
             observations = result

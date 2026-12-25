@@ -16,7 +16,7 @@ cp "Transit/Map/Routes/$area.swift" "$out/Routes/$area.swift"
 cp Transit/Resources/parks.json "$out/"
 # A steady copy of the rest of the map, so that other work can't break this.
 map="$root/map"
-if [ ! -d "$map" ]; then mkdir -p "$map"; cp Transit/Map/*.swift Transit/Model/{Network,TrainRun}.swift Transit/Realtime/Feed.swift "$map/"; fi
+if [ ! -d "$map" ]; then mkdir -p "$map"; cp Transit/Map/*.swift Transit/Model/{Network,TrainRun}.swift Transit/Realtime/{Feed,TripTimes,Wire}.swift "$map/"; fi
 xcrun swiftc -swift-version 5 -parse-as-library "$map"/*.swift "$out"/Routes/*.swift Tools/RouteCheck.swift -o "$out/check" 2>&1 \
     | grep -E "error" && { echo "Does not compile"; exit 1; }
 cp "$out/Routes/$area.swift" "$root/good/$area.swift"

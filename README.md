@@ -12,9 +12,11 @@ J, K, L, M and N share one line under Market Street, which changes to each line'
 
 Without a key the app runs in **Demo**, with simulated vehicles. For live service, copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig`, replace the placeholder with your [511 token](https://511.org/open-data/token), and rebuild. The key is embedded in the built app. Use separate keys for friends: 511's default 60 requests/hour is shared by all devices using a token, while the app can only count attempts on this device.
 
-The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute (roughly 235 KB each time). Movement between observations is estimated from upcoming stop times.
+The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute (roughly 200 KB each time). Many vehicles report no arrival times there, so theirs come from 511's GTFS-Realtime trip updates (roughly 800 KB), also once a minute. Movement between observations is estimated from upcoming stop times.
 
-BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes; Muni slows to every 76 seconds alongside it to stay within the shared hourly limit. The map draws BART from Millbrae to West Oakland, and Caltrain from Millbrae to 4th & King.
+Together these allow 20 to 24 minutes at full pace in any hour. After that the app only gets positions, every 100 seconds, for about 20 more, and estimates any missing times. Then live updates pause until requests are given back.
+
+BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes and counts toward the same hourly limit. The map draws BART from Millbrae to West Oakland, and Caltrain from Millbrae to 4th & King.
 
 BART is one selectable SF corridor, showing all services on that segment rather than filtering by line color. Train positions are approximate; they are not GPS fixes.
 

@@ -8,8 +8,10 @@ struct VehicleObservation: Sendable {
     let destination: String
     let bearing: Double?
     let timestamp: Date
-    let predictions: [String: Date]
+    var predictions: [String: Date]
     var directionIndex: Int? = nil
+    /// Matches the trips in `TripTimes`.
+    var trip: String? = nil
     /// By stop ID, for a vehicle without predictions. See `Estimates`.
     var estimates: [String: Date] = [:]
 }
@@ -33,18 +35,29 @@ actor VehicleFeed {
 
     /// `agency` is a 511 operator code: "SF" for Muni or "CT" for Caltrain.
     func fetch(key: String, agency: String = "SF") async throws -> [VehicleObservation] {
+        try Self.decode(try await load("VehicleMonitoring", key: key, agency: agency, format: "json"))
+    }
+
+    /// Muni's times for every trip.
+    func fetchTimes(key: String) async throws -> TripTimes {
+        try TripTimes(try await load("tripupdates", key: key, agency: "SF"))
+    }
+
+    /// How many requests are left this hour, and how long until the next one is given back.
+    func allowance() async -> (left: Int, wait: TimeInterval) { await Self.budget.allowance() }
+
+    private func load(_ path: String, key: String, agency: String, format: String? = nil) async throws -> Data {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw Failure.missingKey }
 
         var endpoint = URLComponents()
         endpoint.scheme = "https"
         endpoint.host = "api.511.org"
-        endpoint.path = "/transit/VehicleMonitoring"
+        endpoint.path = "/transit/\(path)"
         endpoint.queryItems = [
             URLQueryItem(name: "api_key", value: key),
             URLQueryItem(name: "agency", value: agency),
-            URLQueryItem(name: "format", value: "json"),
-        ]
+        ] + (format.map { [URLQueryItem(name: "format", value: $0)] } ?? [])
         endpoint.percentEncodedQuery = endpoint.percentEncodedQuery?
             .replacingOccurrences(of: "+", with: "%2B")
         guard let url = endpoint.url else { throw Failure.invalidResponse }
@@ -68,7 +81,7 @@ actor VehicleFeed {
         guard (200..<300).contains(http.statusCode) else {
             throw Failure.httpStatus(http.statusCode)
         }
-        return try Self.decode(data)
+        return data
     }
 
     static func decode(_ data: Data) throws -> [VehicleObservation] {
@@ -134,7 +147,8 @@ actor VehicleFeed {
         }
 
         return VehicleObservation(id: id, line: line, lat: lat, lon: lon, destination: destination,
-                           bearing: bearing, timestamp: timestamp, predictions: predictions, directionIndex: direction)
+                           bearing: bearing, timestamp: timestamp, predictions: predictions, directionIndex: direction,
+                           trip: text((journey["FramedVehicleJourneyRef"] as? JSONObject)?["DatedVehicleJourneyRef"]))
     }
 
     private static func reportsFailure(_ object: JSONObject) -> Bool {
@@ -189,6 +203,7 @@ actor VehicleFeed {
 
     actor RequestBudget {
         private static let window: TimeInterval = 3_600
+        private static let limit = 60
         private let fileURL: URL?
 
         init(fileURL: URL? = nil) {
@@ -209,7 +224,7 @@ actor VehicleFeed {
 
                 let cutoff = now.addingTimeInterval(-Self.window)
                 requests.removeAll { $0 <= cutoff }
-                if requests.count >= 60, let oldest = requests.min() {
+                if requests.count >= Self.limit, let oldest = requests.min() {
                     throw Failure.rateLimited(retryAt: oldest.addingTimeInterval(Self.window))
                 }
                 requests.append(now)
@@ -220,6 +235,13 @@ actor VehicleFeed {
             } catch {
                 throw Failure.budgetStorage
             }
+        }
+
+        func allowance(at time: Date? = nil) -> (left: Int, wait: TimeInterval) {
+            let now = time ?? .now
+            let requests = (try? JSONDecoder().decode([Date].self, from: Data(contentsOf: fileURL ?? Self.defaultFileURL()))) ?? []
+            let recent = requests.filter { $0 > now.addingTimeInterval(-Self.window) }
+            return (max(0, Self.limit - recent.count), recent.min().map { $0.addingTimeInterval(Self.window).timeIntervalSince(now) } ?? 0)
         }
 
         private static func defaultFileURL() throws -> URL {

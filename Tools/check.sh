@@ -13,9 +13,9 @@ check() {
     "$out/$name"
 }
 
-check Feed Transit/Realtime/Feed.swift
-check Bart Transit/Realtime/{BartFeed,Feed}.swift
-check Motion Transit/Model/Estimates.swift Transit/Realtime/Feed.swift Transit/Realtime/MotionGeometry.swift Transit/Realtime/Motion.swift
-check Departure Transit/Model/{Departures,Destinations,Estimates}.swift Transit/Realtime/Feed.swift
-check Map Transit/Realtime/Feed.swift Transit/Map/*.swift Transit/Map/Routes/*.swift
-check Address Transit/Realtime/Feed.swift Transit/Model/AddressQuery.swift
+check Feed Transit/Realtime/{Feed,TripTimes,Wire}.swift
+check Bart Transit/Realtime/{BartFeed,Feed,TripTimes,Wire}.swift
+check Motion Transit/Model/Estimates.swift Transit/Realtime/{Feed,TripTimes,Wire}.swift Transit/Realtime/MotionGeometry.swift Transit/Realtime/Motion.swift
+check Departure Transit/Model/{Departures,Destinations,Estimates}.swift Transit/Realtime/{Feed,TripTimes,Wire}.swift
+check Map Transit/Realtime/{Feed,TripTimes,Wire}.swift Transit/Map/*.swift Transit/Map/Routes/*.swift
+check Address Transit/Realtime/{Feed,TripTimes,Wire}.swift Transit/Model/AddressQuery.swift
