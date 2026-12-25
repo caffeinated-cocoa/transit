@@ -13,6 +13,8 @@ final class PanelState {
     var showingPlaces = false
     var showingNotices = false
     var showingStatus = false
+    /// Metro lines at one platform that the rider has spread out into rows of their own.
+    var split: Set<String> = []
     /// Set when the location button can't help.
     var locationProblem: Locator.State?
 
@@ -52,13 +54,17 @@ struct HomePanel: View {
                 collapsed(rows ?? [], now: now)
                     .modifier(Reveal(state: state, rowHeight: rowHeight, whenOpen: false))
                 VStack(spacing: 0) {
-                    titleButton.frame(height: 48).padding(.top, 6)
-                    List {
+                    titleButton.frame(height: 48).padding(.top, state.level == .large ? 14 : 6)
+                    ScrollViewReader { scroll in List {
+                        Section { edits }
                         Section {
                             if let rows {
                                 ForEach(rows) { row in
                                     LineRow(lines: row.lines, title: row.stop, departures: row, selectedLine: selectedLine, now: now) {
+                                        let shrinks = state.level == .large && row.lines.count == 1
                                         pick(row)
+                                        // The panel is about to be half as tall. Keep the row in view.
+                                        if shrinks { keep(row.id, in: scroll) }
                                     }
                                 }
                             } else {
@@ -66,11 +72,10 @@ struct HomePanel: View {
                                     if locator.state == .denied { state.locationProblem = .denied } else { locator.locate() }
                                 }
                                 .disabled(locator.state == .locating)
-                            }
-                            // The rest stop too far away to list times.
-                            ForEach(farLines(rows ?? [])) { line in
-                                LineRow(lines: [line], title: line.serviceName, departures: nil, selectedLine: selectedLine, now: now) {
-                                    onSelect(selectedLine == line.id ? nil : line)
+                                ForEach(model.tracks.map(\.line)) { line in
+                                    LineRow(lines: [line], title: line.serviceName, departures: nil, selectedLine: selectedLine, now: now) {
+                                        onSelect(selectedLine == line.id ? nil : line)
+                                    }
                                 }
                             }
                         }
@@ -78,7 +83,8 @@ struct HomePanel: View {
                     }
                     .listStyle(.insetGrouped)
                     .contentMargins(.top, 4, for: .scrollContent)
-                    .scrollContentBackground(.hidden)
+                    .listSectionSpacing(16)
+                    .scrollContentBackground(.hidden) }
                 }
                 .modifier(Reveal(state: state, rowHeight: rowHeight, whenOpen: true))
             }
@@ -123,9 +129,10 @@ struct HomePanel: View {
     private func rows(at now: Date) -> [Departures.Row]? {
         let home = model.places.first { $0.icon == "house.fill" }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         guard let origin = locator.coordinate ?? model.previewFocus ?? home else { return nil }
-        return Departures.rows(lat: origin.latitude, lon: origin.longitude, lines: model.selectedLines,
+        let rows = Departures.rows(lat: origin.latitude, lon: origin.longitude, lines: model.selectedLines,
                                observations: live.demo ? [] : live.observations,
                                runs: live.demo ? [] : live.recentRuns(at: now), now: now)
+        return rows.flatMap { state.split.contains($0.id) ? $0.split : [$0] }
     }
 
     private var title: String {
@@ -170,33 +177,48 @@ struct HomePanel: View {
         .frame(height: rowHeight)
     }
 
-    private func farLines(_ rows: [Departures.Row]) -> [Line] {
-        let near = Set(rows.flatMap(\.lines).map(\.id))
-        return model.tracks.map(\.line).filter { line in
-            !near.contains(line.id) && !(line.mode == "bart" && rows.contains { $0.lines[0].mode == "bart" })
+    /// Lines that share a platform spread out first, to pick one of them.
+    private func pick(_ row: Departures.Row) {
+        guard row.lines.count == 1 else { return withAnimation(.snappy) { _ = state.split.insert(row.id) } }
+        onSelect(selectedLine == row.lines[0].id ? nil : row.lines[0])
+    }
+
+    private func keep(_ row: String, in scroll: ScrollViewProxy) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation { scroll.scrollTo(row, anchor: .center) }
         }
     }
 
-    /// Picks the row's next line to leave. Tapping again moves on to the others that share the platform.
-    private func pick(_ row: Departures.Row) {
-        guard let index = row.lines.firstIndex(where: { $0.id == selectedLine }) else { return onSelect(row.next) }
-        onSelect(row.lines.count > 1 ? row.lines[(index + 1) % row.lines.count] : nil)
+    private var edits: some View {
+        HStack(spacing: 12) {
+            Button("Edit Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
+            Button("Edit Places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
+        }
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .buttonSizing(.flexible)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder private var settings: some View {
-        Button("Edit Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
-        Button("Saved Places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
         Button("Legal Notices", systemImage: "info.circle") { state.showingNotices = true }
         Button { state.showingStatus = true } label: {
-            LabeledContent("Transit Data") {
+            LabeledContent {
                 Text(failed.isEmpty ? lastUpdate.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" } ?? status : status)
+            } label: {
+                Label { Text("Transit Data").foregroundStyle(Color.primary) } icon: { Image(systemName: "antenna.radiowaves.left.and.right") }
             }
-            .foregroundStyle(.primary)
         }
         #if DEBUG
-        Button("Erase All Settings", systemImage: "trash", role: .destructive) { confirmingReset = true }
-            .confirmationDialog("Erase All Settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
-                Button("Erase All Settings", role: .destructive) {
+        Button("Clear Settings", systemImage: "arrow.counterclockwise") { confirmingReset = true }
+            .confirmationDialog("Clear Settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                Button("Clear Settings", role: .destructive) {
                     locator.clear()
                     model.reset()
                 }

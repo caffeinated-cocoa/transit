@@ -9,10 +9,8 @@ extension Schematic {
         "52": excelsior(),
     ]
 
-    /// Cole Street, Castro Street and 14th Street aren't in `Grid`.
-    private static let cole: CGFloat = 237
-    private static let fourteenth: CGFloat = 364
-    private static let castroStreet: CGFloat = 281
+    /// 14th Street, meeting the N at Cole Valley.
+    private static let fourteenth: CGFloat = 369
 
     private static func castro() -> Drawing {
         Drawing(vertices: points([(280, 430), (280, 520), (325, 565), (325, Grid.silver)]), stops: [
@@ -25,10 +23,10 @@ extension Schematic {
     }
 
     private static func forestHill() -> Drawing {
-        Drawing(vertices: points([(225, 485), (240, 500), (240, Grid.silver), (334, Grid.silver), (380, 554)]), stops: [
-            stop("Forest Hill", 225, 485, .terminal),
-            stop("Teresita", 240, 530),
-            stop("Miraloma Park", 240, 565),
+        Drawing(vertices: points([(229, 481), (229, Grid.silver), (334, Grid.silver), (380, 554)]), stops: [
+            stop("Forest Hill", 229, 481, .terminal),
+            stop("Teresita", 229, 530),
+            stop("Miraloma Park", 229, 565),
             stop("Monterey", 250, Grid.silver),
             stop("Glen Park", 325, Grid.silver, .transfer),
             stop("30th & Mission", 354, 580),
@@ -37,18 +35,20 @@ extension Schematic {
     }
 
     private static func haight() -> Drawing {
-        Drawing(vertices: points([(247, 300), (cole, 300), (cole, fourteenth), (castroStreet, fourteenth), (castroStreet, 379), (252, 408), (252, 486)]), stops: [
-            stop("Haight & Masonic", 247, 300, .terminal),
-            stop("Cole Valley", cole, fourteenth, .transfer),
-            stop("14th & Castro", castroStreet, fourteenth),
-            stop("Corbett", 252, 440),
-            stop("Twin Peaks", 252, 486, .terminal),
+        Drawing(vertices: points([
+            (Grid.masonic, Grid.haight), (Grid.masonic, fourteenth), (280, fourteenth), (280, 414), (250, 444), (250, 488),
+        ]), stops: [
+            stop("Haight & Masonic", Grid.masonic, Grid.haight, .terminal),
+            stop("Cole Valley", Grid.masonic, fourteenth, .transfer),
+            stop("14th & Castro", 280, fourteenth),
+            stop("Corbett", 256, 438),
+            stop("Twin Peaks", 250, 488, .terminal),
         ])
     }
 
     private static func excelsior() -> Drawing {
-        Drawing(vertices: points([(225, 485), (240, 500), (300, 500), (300, 575), (374, 649)]), stops: [
-            stop("Forest Hill", 225, 485, .terminal),
+        Drawing(vertices: points([(229, 481), (248, 500), (300, 500), (300, 575), (374, 649)]), stops: [
+            stop("Forest Hill", 229, 481, .terminal),
             stop("Portola", 255, 500),
             stop("Diamond Heights", 300, 530),
             stop("Glen Park", 325, Grid.silver, .transfer),

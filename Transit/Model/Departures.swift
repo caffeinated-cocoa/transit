@@ -26,16 +26,16 @@ enum Departures {
         let inbound: [Departure]
         let outbound: [Departure]
         var id: String { lines.map(\.id).joined(separator: "+") }
-        /// The line of the next departure either way.
-        var next: Line {
-            let first = (inbound + outbound).min { $0.time < $1.time }
-            return lines.first { $0.id == first?.line } ?? lines[0]
+        /// A row for each line, for a closer look at one of them.
+        var split: [Row] {
+            lines.map { line in
+                Row(lines: [line], stop: stop, metres: metres,
+                    inbound: inbound.filter { $0.line == line.id }, outbound: outbound.filter { $0.line == line.id })
+            }
         }
     }
 
-    static let radius = 1_200.0 // straight-line metres, a little farther than the map keeps lines bright
-
-    /// Ordered by place, not time, so that rows stay put as times change.
+    /// Every line, at its closest stop. Ordered by place, not time, so that rows stay put as times change.
     static func rows(lat: Double, lon: Double, lines: [Line],
                      observations: [VehicleObservation], runs: [TrainRun] = [], now: Date) -> [Row] {
         struct Side {
@@ -57,7 +57,7 @@ enum Departures {
                 guard line.patterns.indices.contains(direction) else { return nil }
                 // Nobody boards at a final stop, but trains continue past the map.
                 guard let (stop, distance) = line.patterns[direction].stops.dropLast(rail ? 0 : 1)
-                    .map({ ($0, metres(lat, lon, $0)) }).min(by: { $0.1 < $1.1 }), distance <= radius else { return nil }
+                    .map({ ($0, metres(lat, lon, $0)) }).min(by: { $0.1 < $1.1 }) else { return nil }
                 let times = rail ? departures(line: line, direction: direction, stop: stop, runs: runs, now: now)
                     : times(line: line, direction: direction, stop: stop, observations: observations, now: now)
                         .map { Departure(line: line.id, time: $0) }

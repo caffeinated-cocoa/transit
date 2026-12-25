@@ -11,6 +11,7 @@ struct MotionTests {
         correctionAndStaleness()
         prediction()
         stopTimes()
+        leastSpeed()
         reportedDirection()
         trains()
         nextVehicles()
@@ -78,8 +79,9 @@ struct MotionTests {
         precondition(abs(initial[0].point.x - firstFrame.point.x) < 0.001, "Avoid jumping on a new fix")
         let settled = motion.markers(at: next.addingTimeInterval(4), demo: false)[0]
         precondition(settled.point.x >= initial[0].point.x - 0.001, "Wait for the estimate rather than back up")
+        let undisturbed = motion.markers(at: next.addingTimeInterval(5), demo: false)[0]
         motion.update([fix("vehicle", lon: 0.0015, time: 7)], at: next.addingTimeInterval(4))
-        precondition(motion.markers(at: next.addingTimeInterval(5), demo: false)[0].point == settled.point,
+        precondition(motion.markers(at: next.addingTimeInterval(5), demo: false)[0].point == undisturbed.point,
                      "Ignore older packets")
         precondition(motion.markers(at: next.addingTimeInterval(121), demo: false).isEmpty,
                      "Expire live markers even without another update")
@@ -114,6 +116,18 @@ struct MotionTests {
         layover.update([report(600)], at: start)
         precondition(layover.markers(at: start, demo: false)[0].point
                      == layover.markers(at: start.addingTimeInterval(60), demo: false)[0].point, "Do not creep in a layover")
+    }
+
+    private static func leastSpeed() {
+        // With nothing to say how fast it goes, it still moves, but only as far as its next stop.
+        var motion = Motion(tracks: [track()])
+        motion.update([fix("vehicle", lon: 0.0016)], at: start)
+        let xs = [0.0, 8, 60, 110].map { motion.markers(at: start.addingTimeInterval($0), demo: false)[0].point.x }
+        precondition(xs[1] > xs[0] + 5 && xs[2] <= 101 && abs(xs[2] - xs[3]) < 0.5, "Move at the usual pace and wait at the next stop")
+        var first = Motion(tracks: [track()])
+        first.update([fix("vehicle", lon: 0.0005)], at: start)
+        precondition(first.markers(at: start, demo: false)[0].point == first.markers(at: start.addingTimeInterval(60), demo: false)[0].point,
+                     "Stay at the first stop until it leaves")
     }
 
     private static func reportedDirection() {
@@ -209,9 +223,9 @@ struct MotionTests {
                      "Leave distant lines empty while another line is near")
         precondition(pair.markers(at: start, demo: false, focus: here, selected: "99").map(\.line.id) == ["99"],
                      "Show a distant line's vehicles once it is selected")
-        // About 900 m north of the line: too far to become near, close enough to stay near.
-        precondition(motion.focus(lat: 0.0081, lon: 0.001).near.isEmpty)
-        precondition(motion.focus(lat: 0.0081, lon: 0.001, keeping: ["14"]).near == ["14"])
+        // About 600 m north of the line: too far to become near, close enough to stay near.
+        precondition(motion.focus(lat: 0.0054, lon: 0.001).near.isEmpty)
+        precondition(motion.focus(lat: 0.0054, lon: 0.001, keeping: ["14"]).near == ["14"])
         precondition(roles(nil).count == 5 && roles(nil).values.allSatisfy { !$0 })
 
         var timed = Motion(tracks: [track()])
@@ -336,7 +350,7 @@ struct MotionTests {
         far.update([fix("vehicle", lat: 0.005, lon: 0.002, bearing: 0)], at: start)
         far.update([fix("vehicle", lat: 0.001, lon: 0.002, bearing: 0, time: 30)], at: start.addingTimeInterval(30))
         let places = [30.0, 31, 60].map { far.markers(at: start.addingTimeInterval($0), demo: false)[0].point }
-        precondition(places[0] == places[1] && places[1] == places[2], "A large correction changes place only once")
+        precondition(places[0].y < 30 && places[1].y - places[0].y < 1 && places[2].y - places[0].y < 20, "A large correction changes place only once")
     }
 
     private static func headingContinuity() {

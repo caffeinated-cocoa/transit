@@ -22,8 +22,8 @@ extension Schematic {
         point(Grid.bayshore, visitacion),
         point(354, visitacion),
         point(330, Grid.geneva),
-        point(265, Grid.geneva),
-        point(265, Grid.ocean),
+        point(280, Grid.geneva),
+        point(280, Grid.ocean),
     ]
 
     private static func eight() -> Drawing {

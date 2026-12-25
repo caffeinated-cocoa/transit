@@ -18,10 +18,10 @@ struct Neighborhood {
 enum Emblem {
     case symbol(String, UInt32)
     case rainbow, leather, transgender
-    case papelPicado, onionDome, lantern, pagoda, peace, topHat, gem, cityHall
+    case papelPicado, onionDome, lantern, pagoda, peace, gem, cityHall, sutroTower, sundial
 
     /// Sights that deserve better than a system symbol.
-    static let sights: [String: Emblem] = ["City Hall": .cityHall]
+    static let sights: [String: Emblem] = ["City Hall": .cityHall, "Sutro Tower": .sutroTower]
 
     static let size = CGSize(width: 15, height: 14)
 
@@ -103,12 +103,21 @@ enum Emblem {
             context.fill(Drawing.rounded(CGRect(x: -7, y: 1.4, width: 14, height: 1.3), radius: 0.4), with: stone)
             for column in 0..<6 { context.fill(Path(CGRect(x: -6.4 + CGFloat(column) * 2.3, y: 2.7, width: 1.3, height: 2.6)), with: stone) }
             context.fill(Drawing.rounded(CGRect(x: -7, y: 5.2, width: 14, height: 1.3), radius: 0.4), with: stone)
-        case .topHat:
-            // Snob Hill.
-            let felt = GraphicsContext.Shading.color(edge)
-            context.fill(Drawing.rounded(CGRect(x: -3.8, y: -5.5, width: 7.6, height: 9.5), radius: 0.8), with: felt)
-            context.fill(Drawing.rounded(CGRect(x: -6.8, y: 3.4, width: 13.6, height: 1.9), radius: 0.95), with: felt)
-            context.fill(Path(CGRect(x: -3.8, y: 1, width: 7.6, height: 1.6)), with: .color(Drawing.rgb(0xC65B50)))
+        case .sundial:
+            // The giant one on Entrada Court.
+            let stone = GraphicsContext.Shading.color(Drawing.rgb(0xA79A86)), shade = GraphicsContext.Shading.color(Drawing.rgb(0x7C705F))
+            context.fill(Path(ellipseIn: CGRect(x: -7, y: 0, width: 14, height: 6)), with: stone)
+            context.fill(Path { $0.addLines(points([(-3.6, 3.2), (4, 3.2), (4, -6)])); $0.closeSubpath() }, with: shade)
+        case .sutroTower:
+            // Three legs, pinched at the waist, with three masts.
+            let steel = GraphicsContext.Shading.color(Drawing.rgb(0xC4533D))
+            for side: CGFloat in [-1, 0, 1] {
+                context.stroke(Path { $0.addLines(points([(side * 4.4, 7), (side * 2, -0.5), (side * 3.2, -3.4), (side * 3.2, -7.4)])) },
+                               with: steel, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            }
+            for (y, half) in [(3.6, 3.5), (-0.5, 2.2), (-3.4, 3.4)] as [(CGFloat, CGFloat)] {
+                context.stroke(Path { $0.addLines(points([(-half, y), (half, y)])) }, with: steel, lineWidth: 1)
+            }
         case .gem:
             let blue: [UInt32] = [0x9CCBE6, 0x6FB0D8, 0x86BEE0]
             let facets: [[(CGFloat, CGFloat)]] = [
@@ -133,13 +142,12 @@ enum Emblem {
 
 extension Schematic {
     static let neighborhoods = [
-        Neighborhood("CASTRO", [(290, 456), (250, 446), (292, 474), (250, 462), (246, 410), (236, 446)], .rainbow),
+        Neighborhood("CASTRO", [(296, 438), (246, 418), (292, 476), (244, 410), (236, 430)], .rainbow),
         Neighborhood("SOMA", [(470, 372), (464, 345), (488, 392), (450, 392)], .leather),
-        Neighborhood("MISSION", [(456, 428), (456, 500), (375, 490), (376, 440)], .papelPicado),
+        Neighborhood("MISSION", [(456, 478), (376, 440), (456, 440), (456, 500)], .papelPicado),
         Neighborhood("TENDERLOIN", [(420, 246), (404, 252), (398, 268)], .transgender),
         Neighborhood("CHINATOWN", [(446, 196), (450, 212), (418, 206)], .lantern),
         Neighborhood("NORTH BEACH", [(452, 150), (470, 160), (420, 140)], .symbol("cup.and.saucer.fill", 0x9A6B47)),
-        Neighborhood("NOB HILL", [(400, 214), (398, 196), (412, 218)], .topHat),
         Neighborhood("MARINA", [(281, 138), (281, 150), (344, 126)], .symbol("building.columns.fill", 0x94704F)),
         Neighborhood("PACIFIC HEIGHTS", [(344, 222), (290, 224), (236, 226)], .gem),
         Neighborhood("JAPANTOWN", [(332, 262), (330, 238), (290, 238)], .pagoda),
@@ -149,8 +157,10 @@ extension Schematic {
         Neighborhood("PRESIDIO", [(188, 152), (212, 170)], .symbol("tree.fill", 0x5F9465)),
         Neighborhood("NOE VALLEY", [(306, 522), (308, 540), (290, 506)], .symbol("stroller.fill", 0x7D88B8)),
         Neighborhood("POTRERO HILL", [(500, 486), (505, 505), (484, 484)], .symbol("mug.fill", 0xC9923E)),
-        Neighborhood("DOGPATCH", [(530, 482), (560, 446), (528, 462)], .symbol("hammer.fill", 0x8A7566)),
+        Neighborhood("DOGPATCH", [(526, 452), (560, 446), (528, 470)], .symbol("hammer.fill", 0x8A7566)),
         Neighborhood("BAYVIEW", [(552, 556), (548, 535), (548, 580)], .symbol("theatermasks.fill", 0x8D6CA8)),
+        Neighborhood("PORTOLA", [(436, 640), (440, 580), (424, 640)], .symbol("camera.macro", 0xC56B93)),
+        Neighborhood("INGLESIDE", [(206, 640), (224, 640), (190, 640)], .sundial),
         Neighborhood("EXCELSIOR", [(388, 624), (360, 660), (400, 600)], .symbol("globe.americas.fill", 0x4F9A8B)),
     ]
 }

@@ -26,13 +26,13 @@ extension Schematic {
         ),
         "25": Drawing(
             vertices: [
-                point(484, 210), point(506, 232), point(574, 232),
-                point(606, 200), point(606, 152),
+                point(484, 210), point(512, 238), point(570, 238),
+                point(608, 200), point(608, 152),
             ],
             stops: [
                 stop("Transit Center", 484, 210, .terminal),
-                stop("Rincon Hill", 574, 232),
-                stop("Treasure Island", 606, 152, .terminal),
+                stop("Rincon Hill", 566, 238),
+                stop("Treasure Island", 608, 152, .terminal),
             ]
         ),
         "30": Drawing(

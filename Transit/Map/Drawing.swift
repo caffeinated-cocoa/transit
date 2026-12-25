@@ -54,8 +54,8 @@ struct Drawing {
         let style: Style
         let scale: CGFloat
         fileprivate let shared: (corridors: [SharedCorridor], branches: [String: [[CGPoint]]])
-        /// Lines without a shared trunk, running side by side where they share a street.
-        fileprivate let stripes: [String: [Stripe]]
+        /// Lines running side by side where they share a street.
+        fileprivate let ribbons: [String: Ribbon]
         fileprivate let stations: [Station]
         /// Measuring text needs a graphics context, so the first tile to draw fills this in.
         fileprivate let marks = Mutex<[Mark]?>(nil)
@@ -69,8 +69,7 @@ struct Drawing {
             self.style = style
             self.scale = Detail.layoutScale(scale)
             shared = SharedCorridor.layout(on: style.tracks)
-            let trunked = Set(shared.corridors.flatMap(\.routeIDs))
-            stripes = style.selected == nil ? Drawing.stripes(on: style.tracks.filter { !trunked.contains($0.line.id) }) : [:]
+            ribbons = style.selected == nil ? Drawing.ribbons(on: style.tracks, branches: shared.branches, quiet: style.quiet) : [:]
             let focus = style.tracks.first { $0.line.id == style.selected }
             let loud = focus.map { [$0] } ?? style.tracks.filter { !style.quiet.contains($0.line.id) }
             stations = Drawing.stations(on: loud).flatMap(Drawing.separated)
@@ -108,10 +107,9 @@ struct Drawing {
         let loud = tracks.filter { !hushed.contains($0.line.id) }
         drawTerrain(&context, visible: visible, ink: ink)
         drawStreets(&context, visible: visible, fine: fine, ink: ink)
-        var bridges = context
-        if focus != nil { bridges.opacity = 0.4 }
-        drawBridges(&bridges, ink: ink)
         // A shared section stays strong while any of its lines is near.
+        let trunk = dark ? rgb(0x9BAEB4) : rgb(0x596D76)
+        let subway = subwayShading(on: tracks, dark: dark, in: context) ?? .color(trunk)
         func isQuiet(_ corridor: SharedCorridor) -> Bool { corridor.routeIDs.allSatisfy(hushed.contains) }
         func drawNetwork(_ layer: inout GraphicsContext) {
             if !hushed.isEmpty {
@@ -120,12 +118,15 @@ struct Drawing {
                 faint.drawLayer { under in
                     let style = StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round)
                     for corridor in shared.corridors where isQuiet(corridor) {
-                        under.stroke(path(corridor.points), with: .color(dark ? rgb(0x9BAEB4) : rgb(0x596D76)), style: style)
+                        under.stroke(path(corridor.points), with: subway, style: style)
                     }
                     for track in tracks where hushed.contains(track.line.id) {
                         let color = GraphicsContext.Shading.color(routeColor(track.line, in: under, dark: dark))
-                        if let stripes = plan.stripes[track.line.id] {
-                            for stripe in stripes {
+                        if let ribbon = plan.ribbons[track.line.id] {
+                            for stripe in ribbon.trunk {
+                                under.stroke(stripe.path, with: .color(trunk), style: StrokeStyle(lineWidth: stripe.width * 0.75, lineCap: .round, lineJoin: .round))
+                            }
+                            for stripe in ribbon.stripes {
                                 under.stroke(stripe.path, with: color, style: StrokeStyle(lineWidth: stripe.width * 0.8, lineCap: .round, lineJoin: .round))
                             }
                             continue
@@ -140,19 +141,25 @@ struct Drawing {
                 let shape = path(corridor.points)
                 layer.stroke(shape, with: .color(ink.land), style: StrokeStyle(
                     lineWidth: 9, lineCap: .round, lineJoin: .round))
-                layer.stroke(shape, with: .color(dark ? rgb(0x9BAEB4) : rgb(0x596D76)), style: StrokeStyle(
+                layer.stroke(shape, with: subway, style: StrokeStyle(
                     lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+            }
+            // Whole before any color, since each line may draw only a stretch of it.
+            let ribbons = loud.compactMap { plan.ribbons[$0.line.id] }
+            for (stripes, color) in [(ribbons.flatMap(\.trunkCasing), ink.land), (ribbons.flatMap(\.trunk), trunk)] {
+                for stripe in stripes {
+                    layer.stroke(stripe.path, with: .color(color), style: StrokeStyle(lineWidth: stripe.width, lineCap: .round, lineJoin: .round))
+                }
             }
             // Buses sit above the rail bundle so a chosen route stays traceable through junctions.
             let drawOrder = loud.filter { $0.line.mode != "bus" } + loud.filter { $0.line.mode == "bus" }
             for track in drawOrder where track.line.id != focus?.line.id {
-                if let stripes = plan.stripes[track.line.id] {
+                if let ribbon = plan.ribbons[track.line.id] {
                     let color = GraphicsContext.Shading.color(routeColor(track.line, in: layer, dark: dark))
-                    for stripe in stripes where stripe.leads {
-                        layer.stroke(stripe.center, with: .color(ink.land), style: StrokeStyle(lineWidth: stripe.total + 2, lineCap: .round, lineJoin: .round))
-                    }
-                    for stripe in stripes {
-                        layer.stroke(stripe.path, with: color, style: StrokeStyle(lineWidth: stripe.width, lineCap: .round, lineJoin: .round))
+                    for (stripes, shading) in [(ribbon.casing, GraphicsContext.Shading.color(ink.land)), (ribbon.stripes, color)] {
+                        for stripe in stripes {
+                            layer.stroke(stripe.path, with: shading, style: StrokeStyle(lineWidth: stripe.width, lineCap: .round, lineJoin: .round))
+                        }
                     }
                     continue
                 }
@@ -170,6 +177,10 @@ struct Drawing {
         } else {
             drawNetwork(&context)
         }
+        // Over the lines, since BART crosses the bay in a tube underneath.
+        var bridges = context
+        if focus != nil { bridges.opacity = 0.4 }
+        drawBridges(&bridges, visible: visible, ink: ink)
         let buses = Set(tracks.filter { $0.line.mode == "bus" }.map(\.line.id))
         for station in plan.stations {
             // A focused line shows all its own stops.
@@ -257,7 +268,7 @@ struct Drawing {
             guard point.x.isFinite, point.y.isFinite else { continue }
             if isProminent(place) {
                 // Names keep clear of these signs, whatever they cover.
-                let side = 21 * unit, stem = 6 * unit
+                let side = 25 * unit, stem = 6 * unit
                 let above = CGRect(x: point.x - side / 2, y: point.y - stem - side, width: side, height: side)
                 let below = above.offsetBy(dx: 0, dy: side + 2 * stem)
                 // Hang the sign wherever it hides less, and never over the other one.
@@ -271,10 +282,10 @@ struct Drawing {
                 reserved.insert(sign.insetBy(dx: -3 * unit, dy: -3 * unit))
                 reserved.insert(circle(point, diameter: 10 * unit))
             } else {
-                reserved.insert(circle(point, diameter: 18 * unit))
+                reserved.insert(circle(point, diameter: 22 * unit))
                 captions.append(Caption(
                     text: captionText(place.name, size: 10.5 * unit, weight: .bold, color: ink.type),
-                    point: point, priority: 130, gap: 11 * unit, alignments: Caption.Alignment.allCases,
+                    point: point, priority: 130, gap: 13 * unit, alignments: Caption.Alignment.allCases,
                     pill: ink.land, margin: CGSize(width: 3.5 * unit, height: 1.4 * unit)
                 ))
             }
@@ -385,6 +396,31 @@ struct Drawing {
 
     private static func isProminent(_ place: Place) -> Bool {
         place.icon == "house.fill" || place.icon == "briefcase.fill"
+    }
+
+    /// The Market Street Subway turns into the color of each line where that line leaves. Colors change along
+    /// it and never across it, so that it stays one clean line.
+    private static func subwayShading(on tracks: [Track], dark: Bool, in context: GraphicsContext) -> GraphicsContext.Shading? {
+        func color(_ id: String) -> Color? { tracks.first { $0.line.id == id }.map { routeColor($0.line, in: context, dark: dark) } }
+        let start = SharedCorridor.start, end = SharedCorridor.departures.last!.point
+        var stops = SharedCorridor.departures.compactMap { leaving in
+            color(leaving.line).map { Gradient.Stop(color: $0, location: distance(start, leaving.point) / distance(start, end)) }
+        }
+        guard let first = stops.first else { return nil }
+        // The K leaves with the M, so its color comes first, downtown.
+        stops.insert(.init(color: color("K") ?? first.color, location: 0), at: 0)
+        // Some neighbors would meet in a muddy middle. Purple goes to green by way of blue, and orange comes and goes by way of pink.
+        if color("L") != nil, color("M") != nil {
+            stops.insert(.init(color: rgb(0x3F7FD0), location: (stops[stops.count - 2].location + 1) / 2), at: stops.count - 1)
+        }
+        if let j = color("J"), let index = stops.firstIndex(where: { $0.color == j && $0.location > 0 }) {
+            let place = stops[index].location
+            if index + 1 < stops.count {
+                stops.insert(.init(color: rgb(0xE0607A), location: place + (stops[index + 1].location - place) * 0.4), at: index + 1)
+            }
+            stops.insert(.init(color: rgb(0xC9549A), location: (stops[index - 1].location + place) / 2), at: index)
+        }
+        return .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: end)
     }
 
     private static func drawLine(_ shape: Path, color: Color, in context: GraphicsContext, ink: Ink) {
@@ -538,47 +574,79 @@ struct Drawing {
         context.fill(Path(ellipseIn: circle(point(450, 31), diameter: 4.2)), with: .color(ink.geographic))
     }
 
-    private static func drawBridges(_ context: inout GraphicsContext, ink: Ink) {
+    private static func drawBridges(_ context: inout GraphicsContext, visible: CGRect, ink: Ink) {
         // Golden Gate: from the Presidio to the Marin Headlands.
-        drawBridge(from: point(172, 100), to: point(112, 42), towers: [0.3, 0.7], height: 21,
-                   color: ink.dark ? rgb(0xE0613F) : rgb(0xC8432B), in: context)
-        // Bay Bridge: Rincon Hill to Yerba Buena, then on to Oakland.
-        let steel = ink.dark ? rgb(0x8E9DA2) : rgb(0x8D9B9F)
-        drawBridge(from: point(574, 232), to: point(598, 200), towers: [0.28, 0.74], height: 14, color: steel, in: context)
+        drawBridge(from: point(172, 100), to: point(112, 42), towers: [0.28, 0.72], height: 22, colors: ink.dark ? (0xD9603F, 0x9C3F29, 0xEE8464) : (0xCB4A30, 0x9A3421, 0xE2694D), visible: visible, in: context)
         drawAlcatraz(context, ink: ink)
-        drawBridge(from: point(614, 190), to: point(650, 160), towers: [0.42], height: 15, color: steel, in: context)
+        // Bay Bridge: Rincon Hill to Oakland, over Yerba Buena Island on the way.
+        let steel: (UInt32, UInt32, UInt32) = ink.dark ? (0x8797A0, 0x5D6C75, 0xA9B7BE) : (0x94A3AA, 0x6E7E86, 0xB9C5CA)
+        drawBridge(from: point(570, 238), to: point(652, 158), towers: [0.1, 0.28, 0.8], ashore: [0.38, 0.6],
+                   height: 14, colors: steel, visible: visible, in: context)
     }
 
-    /// A suspension bridge in elevation: a deck, upright towers and sagging cables.
+    /// A suspension bridge seen from above and a little to the south: a roadway with an edge to it,
+    /// towers that straddle it, a cable down each side, and a shadow on the water.
+    /// `towers` and `ashore`, where the cables come down to an island, are fractions of its length.
     private static func drawBridge(
-        from start: CGPoint, to end: CGPoint, towers: [CGFloat], height: CGFloat,
-        color: Color, in context: GraphicsContext
+        from start: CGPoint, to end: CGPoint, towers: [CGFloat], ashore: [CGFloat] = [], height: CGFloat,
+        colors: (face: UInt32, shade: UInt32, light: UInt32), visible: CGRect, in context: GraphicsContext
     ) {
-        func deck(_ t: CGFloat) -> CGPoint {
-            point(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)
+        let area = CGRect(origin: start, size: .zero).union(CGRect(origin: end, size: .zero))
+        guard visible.intersects(area.insetBy(dx: -8, dy: -8 - height)) else { return }
+        let length = distance(start, end)
+        // Half the roadway's width. The far side is the one higher on the map.
+        var across = CGVector(dx: (end.y - start.y) / length * 2.3, dy: (start.x - end.x) / length * 2.3)
+        if across.dy > 0 { across = CGVector(dx: -across.dx, dy: -across.dy) }
+        func side(_ t: CGFloat, _ far: CGFloat, up: CGFloat = 0) -> CGPoint {
+            point(start.x + (end.x - start.x) * t + across.dx * far, start.y + (end.y - start.y) * t + across.dy * far - up)
         }
-        let tops = towers.map { offset(deck($0), 0, -height) }
-        let cable = Path { shape in
-            shape.move(to: start)
-            var previous = start
-            for (index, top) in (tops + [end]).enumerated() {
-                // Side spans run nearly straight; the main span dips to the deck.
-                let main = index > 0 && index < tops.count
-                let t = main ? (towers[index - 1] + towers[index]) / 2 : 0
-                let middle = point((previous.x + top.x) / 2, (previous.y + top.y) / 2)
-                let control = main
-                    ? offset(deck(t), 0, height * 0.7)
-                    : offset(middle, 0, height * 0.18)
-                shape.addQuadCurve(to: top, control: control)
-                previous = top
+        let face = GraphicsContext.Shading.color(rgb(colors.face)), shade = GraphicsContext.Shading.color(rgb(colors.shade))
+        func roadway(dropped: CGFloat = 0) -> Path {
+            path([side(0, 1, up: -dropped), side(1, 1, up: -dropped), side(1, -1, up: -dropped), side(0, -1, up: -dropped)], closed: true)
+        }
+        // How high the cable hangs over the roadway. Side spans run nearly straight, and the main span dips almost to it.
+        let posts = ([0, 1] + towers + ashore).sorted()
+        func rise(at t: CGFloat) -> CGFloat {
+            let next = max(1, posts.firstIndex { $0 >= t } ?? posts.count - 1), a = posts[next - 1], b = posts[next]
+            let u = (t - a) / (b - a), from = towers.contains(a) ? height : 0, to = towers.contains(b) ? height : 0
+            let middle = from + to == 0 ? 0 : from == to ? -height * 0.75 : height * 0.32
+            return (1 - u) * (1 - u) * from + 2 * u * (1 - u) * middle + u * u * to
+        }
+        func cable(_ far: CGFloat) -> Path {
+            path((posts + (1..<40).map { CGFloat($0) / 40 }).sorted().map { side($0, far, up: rise(at: $0)) })
+        }
+        func legs(_ far: CGFloat, _ shading: GraphicsContext.Shading) {
+            for t in towers {
+                context.stroke(path([side(t, far, up: -6), side(t, far, up: height)]), with: shading, style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
             }
         }
-        context.stroke(cable, with: .color(color), lineWidth: 1)
-        context.stroke(path([start, end]), with: .color(color), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
-        for (tower, top) in zip(towers, tops) {
-            context.stroke(path([offset(deck(tower), 0, 4), top]), with: .color(color),
-                           style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        // The towers stand in the water on piers, with only a thin shadow beneath the roadway.
+        context.fill(roadway(dropped: 4), with: .color(.black.opacity(0.07)))
+        for far: CGFloat in [1, -1] {
+            for t in towers {
+                let foot = side(t, far, up: -6)
+                context.fill(Path(ellipseIn: CGRect(x: foot.x - 2.6, y: foot.y - 1.2, width: 5.2, height: 2.4)), with: shade)
+            }
         }
+        legs(1, shade)
+        context.stroke(cable(1), with: shade, lineWidth: 0.7)
+        context.fill(roadway(dropped: 1.8), with: shade)
+        context.fill(roadway(), with: .color(rgb(colors.light)))
+        for t in towers {
+            for level in [1, 0.62] {
+                context.stroke(path([side(t, 1, up: height * level - 0.6), side(t, -1, up: height * level - 0.6)]), with: shade, lineWidth: 1.5)
+            }
+        }
+        legs(-1, face)
+        // Hangers, from the near cable to the roadway.
+        context.stroke(Path { hangers in
+            for step in 1..<Int(length / 4) {
+                let t = CGFloat(step) * 4 / length
+                hangers.move(to: side(t, -1))
+                hangers.addLine(to: side(t, -1, up: rise(at: t)))
+            }
+        }, with: .color(rgb(colors.face).opacity(0.55)), lineWidth: 0.35)
+        context.stroke(cable(-1), with: face, lineWidth: 0.9)
     }
 
     struct Ink {
@@ -597,7 +665,7 @@ struct Drawing {
         func sight(_ icon: String?) -> Color {
             switch icon {
             case "airplane", "sailboat.fill", "surfboard.fill", "water.waves", "ferry.fill", "wind", "beach.umbrella.fill", "paperplane.fill": dark ? rgb(0x7DB4DE) : rgb(0x3D7FB0)
-            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "paintpalette.fill", "atom", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            case "building.columns.fill", "antenna.radiowaves.left.and.right", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "paintpalette.fill", "atom", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
             case "sun.max.fill": rgb(0xDB9A35)
             default: dark ? rgb(0x86BF8C) : rgb(0x4C8A52)
             }
@@ -606,8 +674,8 @@ struct Drawing {
         var rim: Color { dark ? rgb(0x1B1D20) : rgb(0x2B2D31) }
         var type: Color { dark ? rgb(0xF2F3F5) : rgb(0x2B2D31) }
         var minorType: Color { dark ? rgb(0xC5CACF) : rgb(0x55585E) }
-        var sign: Color { dark ? rgb(0xF7F5EC) : rgb(0x17211F) }
-        var onSign: Color { dark ? rgb(0x17211F) : .white }
+        /// The app's accent color.
+        var sign: Color { dark ? rgb(0xC98073) : rgb(0xBC7468) }
     }
 
     private struct Caption {
@@ -660,9 +728,12 @@ struct Drawing {
         var label: String?
         /// False for the outlying platforms of a station named elsewhere.
         var isNamed = true
+        /// Where its marker runs from and to.
+        var bar: (from: CGPoint, to: CGPoint)?
 
         var center: CGPoint {
-            CGPoint(
+            if let bar { return point((bar.from.x + bar.to.x) / 2, (bar.from.y + bar.to.y) / 2) }
+            return CGPoint(
                 x: members.reduce(0) { $0 + $1.stop.point.x } / CGFloat(members.count),
                 y: members.reduce(0) { $0 + $1.stop.point.y } / CGFloat(members.count)
             )
@@ -792,29 +863,50 @@ struct Drawing {
         return stations
     }
 
-    /// Splits a station whose lines are drawn far apart, so that only neighbouring
-    /// lines share a marker. A long bar across the map says less than separate dots.
+    /// The longest a marker reaches between the outermost of its lines, such as the 49 and 14 either side of BART.
+    static let longestBar: CGFloat = 40
+    /// Markers run square across Market, level or upright, and nothing else. Earlier ones win ties.
+    private static let barDirections = [CGVector(dx: 0.5.squareRoot(), dy: 0.5.squareRoot()), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: 1)]
+
+    /// Gives a station the fewest markers that keep to those directions and that length.
     private static func separated(_ station: Station) -> [Station] {
-        var groups: [[(line: String, stop: MapStop)]] = []
-        for member in station.members {
-            // The F runs on the surface, apart from the stations below it, until it ends at Castro.
-            func joins(_ group: [(line: String, stop: MapStop)]) -> Bool {
-                group.contains {
-                    (($0.line == "F") == (member.line == "F") || station.name == "Castro") && distance($0.stop.point, member.stop.point) <= 28
+        typealias Member = (line: String, stop: MapStop)
+        // The F runs on the surface, apart from the stations below it, until it ends at Castro.
+        let surface = station.name == "Castro" ? [] : station.members.filter { $0.line == "F" }
+        var left = station.members.filter { member in !surface.contains { $0.line == member.line } }
+        var parts: [(members: [Member], bar: (from: CGPoint, to: CGPoint))] = surface.map { ([$0], ($0.stop.point, $0.stop.point)) }
+        while !left.isEmpty {
+            var best: (members: [Int], bar: (from: CGPoint, to: CGPoint), length: CGFloat)?
+            for way in barDirections {
+                func along(_ index: Int) -> CGFloat { left[index].stop.point.x * way.dx + left[index].stop.point.y * way.dy }
+                func across(_ index: Int) -> CGFloat { left[index].stop.point.y * way.dx - left[index].stop.point.x * way.dy }
+                for first in left.indices {
+                    let row = left.indices.filter { abs(across($0) - across(first)) < 2 && along($0) >= along(first) && along($0) <= along(first) + longestBar }
+                    let length = row.map(along).max()! - along(first)
+                    if let best, best.members.count >= row.count { continue }
+                    let start = left[first].stop.point
+                    best = (row, (start, offset(start, way.dx * length, way.dy * length)), length)
                 }
             }
-            let near = groups.filter(joins)
-            groups.removeAll(where: joins)
-            groups.append(near.flatMap { $0 } + [member])
+            guard let best else { break }
+            // Anything already under the marker belongs to it.
+            let covered = left.indices.filter { best.members.contains($0) || nearestPoint(to: left[$0].stop.point, on: [best.bar.from, best.bar.to]).distance < 5 }
+            parts.append((covered.map { left[$0] }, best.bar))
+            left = left.indices.filter { !covered.contains($0) }.map { left[$0] }
         }
-        guard groups.count > 1 else { return [station] }
-        let main = groups.indices.max { groups[$0].count < groups[$1].count }
-        return groups.indices.map { index in
+        let main = parts.indices.max { parts[$0].members.count < parts[$1].members.count }
+        return parts.indices.map { index in
             var part = station
-            part.members = groups[index]
+            part.members = parts[index].members
+            part.bar = parts[index].bar
             part.isNamed = index == main
             return part
         }
+    }
+
+    /// Every marker that joins lines, for tests.
+    static func bars(on tracks: [Track]) -> [(name: String, from: CGPoint, to: CGPoint, isNamed: Bool)] {
+        stations(on: tracks).flatMap(separated).compactMap { part in part.bar.map { (part.name, $0.from, $0.to, part.isNamed) } }
     }
 
     @discardableResult
@@ -831,44 +923,10 @@ struct Drawing {
             return bounds
         }
         if station.isShared {
-            let points = station.members.map { $0.stop.point }
-            // The furthest two markers determine the cross-lane direction; include every
-            // member in the span so staggered lanes still read as one station.
-            var furthest = (center, center)
-            var extent: CGFloat = 0
-            for (index, a) in points.enumerated() {
-                for b in points.dropFirst(index + 1) {
-                    let length = distance(a, b)
-                    if length > extent {
-                        extent = length
-                        furthest = (a, b)
-                    }
-                }
-            }
-            let dx = extent > 0 ? (furthest.1.x - furthest.0.x) / extent : 1
-            let dy = extent > 0 ? (furthest.1.y - furthest.0.y) / extent : 0
-            let projections = points.map { (($0.x - center.x) * dx + ($0.y - center.y) * dy) }
-            let cross = points.map { (-($0.x - center.x) * dy + ($0.y - center.y) * dx) }
-            let start = min(-2.2, projections.min() ?? 0)
-            let end = max(2.2, projections.max() ?? 0)
-            let top = min(0, cross.min() ?? 0)
-            let bottom = max(0, cross.max() ?? 0)
-            // Members that do not line up (Balboa Park and Church) become linked dots, not one large blob.
-            if bottom - top > 5 {
-                let ordered = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
-                let link = path(ordered)
-                context.stroke(link, with: .color(ink.rim), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-                context.stroke(link, with: .color(ink.stop), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                var bounds = CGRect.null
-                for point in ordered {
-                    let dot = circle(point, diameter: 6.4)
-                    context.fill(Path(ellipseIn: dot), with: .color(ink.stop))
-                    context.stroke(Path(ellipseIn: dot), with: .color(ink.rim), lineWidth: 1.1)
-                    bounds = bounds.union(dot)
-                }
-                return bounds
-            }
-            let rect = CGRect(x: start - 3.1, y: top - 2.9, width: end - start + 6.2, height: bottom - top + 5.8)
+            let bar = station.bar ?? (center, center), length = distance(bar.from, bar.to), reach = max(length, 4.4) / 2
+            let dx = length > 0 ? (bar.to.x - bar.from.x) / length : 1, dy = length > 0 ? (bar.to.y - bar.from.y) / length : 0
+            // Always as thick.
+            let rect = CGRect(x: -reach - 3.1, y: -2.9, width: 2 * reach + 6.2, height: 5.8)
             let transform = CGAffineTransform(a: dx, b: dy, c: -dy, d: dx, tx: center.x, ty: center.y)
             let shape = rounded(rect, radius: rect.height / 2).applying(transform)
             context.fill(shape, with: .color(ink.stop))
@@ -912,7 +970,7 @@ struct Drawing {
             point: station.center, priority: priority, gap: (station.isTerminal ? 5.5 : 2.8) * unit, alignments: alignments,
             anchorSize: CGSize(width: halfWidth * 2, height: halfHeight * 2),
             alternates: station.isTerminal
-                ? [10, 20].map { Spot(point: station.center, alignments: alignments, gap: CGFloat($0) * unit) }
+                ? [9, 13].map { Spot(point: station.center, alignments: alignments, gap: CGFloat($0) * unit) }
                 : []
         )
     }
@@ -938,64 +996,104 @@ struct Drawing {
         return samples
     }
 
-    /// A stretch of a line that shares its street, moved to its own side of it.
+    /// A piece of a line that shares a street somewhere along it.
     fileprivate struct Stripe {
         let path: Path
-        let center: Path
         let width: CGFloat
-        /// All the lines on this street together.
-        let total: CGFloat
-        /// The first of them to be drawn clears the way for the rest.
-        let leads: Bool
+    }
+
+    /// A line in its own lane wherever it shares a street, easing over as others join and leave.
+    fileprivate struct Ribbon {
+        var stripes: [Stripe] = []
+        /// Clears the way over other lines, but never over a line on the same street.
+        var casing: [Stripe] = []
+        /// Buses on Market come together in one line, as Muni Metro does underneath.
+        var trunk: [Stripe] = []
+        var trunkCasing: [Stripe] = []
     }
 
     /// Only lines that share a street with another are in the result.
-    private static func stripes(on tracks: [Track]) -> [String: [Stripe]] {
-        let samples = tracks.map { sample($0.points, pitch: 2) }
-        let ranked = tracks.indices.filter { tracks[$0].line.mode != "bus" } + tracks.indices.filter { tracks[$0].line.mode == "bus" }
+    private static func ribbons(on tracks: [Track], branches: [String: [[CGPoint]]], quiet: Set<String>) -> [String: Ribbon] {
+        // Metro lines join in once they have left their shared tunnel.
+        let pieces = tracks.indices.flatMap { index in (branches[tracks[index].line.id] ?? [tracks[index].points]).map { (track: index, samples: sample($0, pitch: 2)) } }
+        // In the order they are drawn, so that the first one here clears the way for all.
+        let ranked = tracks.indices.sorted {
+            func rank(_ line: Line) -> Int { (quiet.contains(line.id) ? 2 : 0) + (line.mode == "bus" ? 1 : 0) }
+            let a = rank(tracks[$0].line), b = rank(tracks[$1].line)
+            return a == b ? $0 < $1 : a < b
+        }
         // Where every line passes, to the nearest couple of points.
         struct Cell: Hashable { let x: Int, y: Int }
         var cells: [Cell: [(track: Int, sample: Sample)]] = [:]
-        for (index, list) in samples.enumerated() {
-            for sample in list { cells[Cell(x: Int(floor(sample.point.x / 3)), y: Int(floor(sample.point.y / 3))), default: []].append((index, sample)) }
+        for piece in pieces {
+            for sample in piece.samples { cells[Cell(x: Int(floor(sample.point.x / 3)), y: Int(floor(sample.point.y / 3))), default: []].append((piece.track, sample)) }
         }
-        var result: [String: [Stripe]] = [:]
-        for (index, list) in samples.enumerated() {
-            // Who else is here, and which way the first of them is going.
-            let company = list.map { here -> (lines: [Int], direction: CGVector) in
+        var result: [String: Ribbon] = [:], sharing: Set<Int> = []
+        for (index, list) in pieces where list.count > 1 {
+            var place: [CGFloat] = [], width: [CGFloat] = [], clear: [CGFloat] = [], leading: [Int: CGFloat] = [:], merged: Set<Int> = []
+            for (step, here) in list.enumerated() {
+                // Who else is here, and whether the first of them is going the other way.
                 let x = Int(floor(here.point.x / 3)), y = Int(floor(here.point.y / 3))
-                var found = [index: here.direction]
+                var found: [Int: CGFloat] = [index: 1]
                 for column in (x - 1)...(x + 1) {
                     for row in (y - 1)...(y + 1) {
                         for other in cells[Cell(x: column, y: row)] ?? [] where found[other.track] == nil {
                             let along = other.sample.direction.dx * here.direction.dx + other.sample.direction.dy * here.direction.dy
                             let dx = other.sample.point.x - here.point.x, dy = other.sample.point.y - here.point.y
-                            let aside = abs(dx * here.direction.dy - dy * here.direction.dx)
-                            if abs(along) > 0.98, aside < 0.5 { found[other.track] = along > 0 ? here.direction : CGVector(dx: -here.direction.dx, dy: -here.direction.dy) }
+                            if abs(along) > 0.98, abs(dx * here.direction.dy - dy * here.direction.dx) < 0.5 { found[other.track] = along > 0 ? 1 : -1 }
                         }
                     }
                 }
-                let lines = found.keys.sorted()
-                return (lines, found[lines[0]]!)
-            }
-            guard company.contains(where: { $0.lines.count > 1 }) else { continue }
-            var stretches: [Stripe] = []
-            var start = 0
-            while start < list.count - 1 {
-                var end = start + 1
-                while end < list.count - 1, company[end].lines == company[start].lines { end += 1 }
-                let lines = company[start].lines, count = CGFloat(lines.count)
-                let total = lines.count == 1 ? 4.4 : min(3.2 * count, 9.6), width = total / count
-                let place = (CGFloat(lines.firstIndex(of: index)!) - (count - 1) / 2) * width
-                let moved = (start...end).map { step -> CGPoint in
-                    let way = company[min(step, end - 1)].direction
-                    return offset(list[step].point, -way.dy * place, way.dx * place)
+                let lines = found.keys.sorted(), count = CGFloat(lines.count)
+                let onMarket = lines.count > 1 && abs(here.point.x + here.point.y - Grid.marketBuses) < 0.5
+                if onMarket { merged.insert(step) }
+                let total: CGFloat = lines.count == 1 ? 4.4 : onMarket ? 6.5 : min(3.2 * count, 9.6)
+                width.append(onMarket ? 4.4 : total / count)
+                place.append(onMarket ? 0 : (CGFloat(lines.firstIndex(of: index)!) - (count - 1) / 2) * total / count * found[lines[0]]!)
+                clear.append(lines.count == 1 ? 1 : 0)
+                if lines.count > 1 {
+                    sharing.insert(index)
+                    if ranked.first(where: lines.contains) == index { leading[step] = total + 2 }
                 }
-                stretches.append(Stripe(path: path(moved), center: path(list[start...end].map(\.point)), width: width, total: total,
-                                        leads: ranked.first(where: lines.contains) == index))
-                start = end
             }
-            result[tracks[index].line.id] = stretches
+            // The space beside a line closes before it reaches the others.
+            let open = clear.indices.map { step in clear[max(0, step - 6)...min(clear.count - 1, step + 6)].min()! }
+            let place2 = eased(place), width2 = eased(width), open2 = eased(open, by: 3)
+            let moved = list.indices.map { step in
+                offset(list[step].point, -list[step].direction.dy * place2[step], list[step].direction.dx * place2[step])
+            }
+            var ribbon = result[tracks[index].line.id] ?? Ribbon()
+            ribbon.casing += runs(of: list.map(\.point), widths: list.indices.map { merged.contains($0) ? 0 : leading[$0] ?? 0 })
+            ribbon.trunkCasing += runs(of: list.map(\.point), widths: list.indices.map { merged.contains($0) ? leading[$0] ?? 0 : 0 })
+            ribbon.casing += runs(of: moved, widths: list.indices.map { open2[$0] > 0.05 ? width2[$0] + 2 * open2[$0] : 0 })
+            ribbon.stripes += runs(of: moved, widths: list.indices.map { merged.contains($0) ? 0 : width2[$0] })
+            ribbon.trunk += runs(of: list.map(\.point), widths: list.indices.map { merged.contains($0) && leading[$0] != nil ? 6.5 : 0 })
+            result[tracks[index].line.id] = ribbon
+        }
+        let alone = Set(tracks.indices).subtracting(sharing).map { tracks[$0].line.id }
+        return result.filter { !alone.contains($0.key) }
+    }
+
+    /// Spreads each change over a stretch either side of it.
+    private static func eased(_ values: [CGFloat], by reach: Int = 5) -> [CGFloat] {
+        (0..<2).reduce(values) { values, _ in
+            values.indices.map { index in
+                // Narrower toward the ends, so that they stay where they are.
+                let reach = min(reach, index, values.count - 1 - index)
+                return values[(index - reach)...(index + reach)].reduce(0, +) / CGFloat(2 * reach + 1)
+            }
+        }
+    }
+
+    /// Strokes of one width each. Nothing is drawn where the width is zero.
+    private static func runs(of points: [CGPoint], widths: [CGFloat]) -> [Stripe] {
+        let steps = widths.map { ($0 * 8).rounded() / 8 }
+        var result: [Stripe] = [], start = 0
+        while start < points.count - 1 {
+            var end = start + 1
+            while end < points.count - 1, steps[end] == steps[start] { end += 1 }
+            if steps[start] > 0 { result.append(Stripe(path: path(Array(points[start...end])), width: steps[start])) }
+            start = end
         }
         return result
     }
@@ -1089,25 +1187,25 @@ struct Drawing {
             .foregroundColor(color)
     }
 
-    /// Home and Work: a rectangular signpost in the ink color, as vehicles are round and colorful.
+    /// Home and Work: a rectangular signpost, as vehicles are round.
     private static func drawSign(_ icon: String, _ sign: CGRect, at point: CGPoint, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
         let edge = sign.midY < point.y ? sign.maxY : sign.minY
         let inward = (sign.midY - edge) / 4
-        var shape = rounded(sign, radius: 5.5 * unit)
+        var shape = rounded(sign, radius: 7 * unit)
         shape = shape.union(path([CGPoint(x: point.x - 5 * unit, y: edge), point, CGPoint(x: point.x + 5 * unit, y: edge),
                                   CGPoint(x: point.x + 5 * unit, y: edge + inward), CGPoint(x: point.x - 5 * unit, y: edge + inward)], closed: true))
-        context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 4 * unit, lineJoin: .round))
+        context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 6 * unit, lineJoin: .round))
         context.fill(shape, with: .color(ink.sign))
-        drawSymbol(icon, at: CGPoint(x: sign.midX, y: sign.midY), size: 12.5 * unit, color: ink.onSign, in: context)
+        drawSymbol(icon, at: CGPoint(x: sign.midX, y: sign.midY), size: 12.5 * unit, color: .white, in: context)
     }
 
     /// Other saved places are smaller signs of the same kind.
     private static func drawPlace(_ place: Place, in context: GraphicsContext, unit: CGFloat, ink: Ink) {
         let point = Schematic.project(lat: place.lat, lon: place.lon)
-        let badge = rounded(circle(point, diameter: 15 * unit), radius: 4 * unit)
-        context.stroke(badge, with: .color(ink.land), lineWidth: 3 * unit)
+        let badge = rounded(circle(point, diameter: 18 * unit), radius: 5 * unit)
+        context.stroke(badge, with: .color(ink.land), lineWidth: 5 * unit)
         context.fill(badge, with: .color(ink.sign))
-        drawSymbol(place.icon, at: point, size: 8.5 * unit, color: ink.onSign, in: context)
+        drawSymbol(place.icon, at: point, size: 9 * unit, color: .white, in: context)
     }
 
     static func visibleRect(_ context: GraphicsContext) -> CGRect {
@@ -1265,7 +1363,7 @@ extension Drawing {
             layer.opacity = color
             layer.drawLayer {
                 drawTerrain(&$0, visible: visible, ink: ink)
-                drawBridges(&$0, ink: ink)
+                drawBridges(&$0, visible: visibleRect($0), ink: ink)
             }
         }
         if color < 1 {

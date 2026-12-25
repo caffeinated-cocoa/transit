@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Every line in a sheet, over a map with only the ones picked. The vehicles are a demonstration.
+/// Every line in a sheet, over a map with only the ones picked and no vehicles.
 /// Used by setup and for editing lines later.
 struct LineChooser: View {
     let model: TransitModel
@@ -13,7 +13,6 @@ struct LineChooser: View {
 
     @State private var picked: Set<String>
     @State private var tracks: [Track] = []
-    @State private var live = LiveTransit(tracks: [], preview: true)
     @State private var move = MapViewport.Move()
     @State private var showing = false
     @State private var finished = false
@@ -39,7 +38,7 @@ struct LineChooser: View {
         GeometryReader { geometry in
             if !introducing {
                 MapViewport(
-                    tracks: tracks, places: [], location: nil, focus: nil, motion: live.motion, demo: true,
+                    tracks: tracks, places: [], location: nil, focus: nil, motion: Motion(tracks: []), demo: false,
                     selectedLine: Binding(get: { nil }, set: { id in
                         if let choice = choices.first(where: { $0.lines.contains { $0.id == id } }) {
                             picked = choice.toggled(in: picked)
@@ -53,6 +52,7 @@ struct LineChooser: View {
                 )
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
+                .overlay(alignment: .top) { StatusBarBlur(height: geometry.safeAreaInsets.top) }
             }
         }
         .overlay {
@@ -85,12 +85,11 @@ struct LineChooser: View {
 
     private func update() {
         tracks = Schematic(lines: model.lines.filter { picked.contains($0.id) }).tracks
-        live = LiveTransit(tracks: tracks, preview: true)
         move = .init(id: move.id + 1, target: .network)
     }
 }
 
-/// Starts expanded, then makes room for the map once a line is picked.
+/// Starts expanded, then makes room for the map once the rider stops picking for a moment.
 private struct LinePicker: View {
     let choices: [RouteChoice]
     @Binding var picked: Set<String>
@@ -103,6 +102,11 @@ private struct LinePicker: View {
     @State private var detent: PresentationDetent
     @State private var query = ""
     @State private var searching = false
+    /// Whether the map has had its room. After that the rider's height stays.
+    @State private var settled: Bool
+    /// The last line picked, while the sheet waits to make room.
+    @State private var latest: RouteChoice?
+    @State private var waiting: Task<Void, Never>?
 
     init(choices: [RouteChoice], picked: Binding<Set<String>>, welcome: Bool, onCancel: (() -> Void)?, onDone: @escaping () -> Void) {
         self.choices = choices
@@ -111,6 +115,7 @@ private struct LinePicker: View {
         self.onCancel = onCancel
         self.onDone = onDone
         _yours = State(initialValue: choices.filter { $0.isSelected(in: picked.wrappedValue) })
+        _settled = State(initialValue: !picked.wrappedValue.isEmpty)
         _detent = State(initialValue: picked.wrappedValue.isEmpty ? .large : .medium)
     }
 
@@ -127,23 +132,29 @@ private struct LinePicker: View {
                             .listRowBackground(Color.clear)
                     }
                     RouteRows(choices: found, yours: needle.isEmpty ? yours : [], selected: $picked) { choice in
-                        reveal(choice, with: scroll)
+                        latest = choice
+                        makeRoom(with: scroll)
                     }
                     if found.isEmpty { ContentUnavailableView.search(text: needle) }
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(detent == .medium ? .hidden : .automatic)
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { waiting?.cancel() } else if phase == .idle, latest != nil { makeRoom(with: scroll) }
+                }
             }
             .searchable(text: $query, isPresented: $searching,
                         placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Lines")
             .navigationTitle("Choose Lines")
-            .navigationBarTitleDisplayMode(detent == .medium ? .inline : .large)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let onCancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close, action: onCancel) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(welcome ? "Next" : "Save", action: onDone).fontWeight(.semibold).disabled(picked.isEmpty)
+                    Button(role: .confirm, action: onDone)
+                        .accessibilityLabel(welcome ? "Next" : "Save")
+                        .disabled(picked.isEmpty)
                 }
             }
         }
@@ -152,19 +163,29 @@ private struct LinePicker: View {
         .presentationContentInteraction(.scrolls)
         .interactiveDismissDisabled()
         .onChange(of: searching) { if searching { detent = .large } }
+        .onChange(of: query) {
+            // Typing again means they aren't done.
+            if !query.isEmpty { waiting?.cancel(); latest = nil }
+        }
     }
 
-    /// Shows the map after the first pick, and after each one found by searching. Otherwise the rider's height stays.
-    private func reveal(_ choice: RouteChoice, with scroll: ScrollViewProxy) {
-        let first = picked == Set(choice.lines.map(\.id))
-        guard choice.isSelected(in: picked), first || searching else { return }
-        query = ""
-        searching = false
-        Task {
-            // The full list has to be back before it can scroll to the line.
-            try? await Task.sleep(for: .milliseconds(100))
+    /// Shows the map a second after the last tap: the first time, and after picking from a search.
+    private func makeRoom(with scroll: ScrollViewProxy) {
+        waiting?.cancel()
+        guard detent == .large, !settled || searching else { return latest = nil }
+        waiting = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let choice = latest, !picked.isEmpty else { return }
+            latest = nil
+            settled = true
+            if searching {
+                // The search has to be gone before the sheet changes size, or its field lands on top of the list.
+                query = ""
+                searching = false
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             detent = .medium
-            // Centers it in the shorter sheet.
+            // Centers the line in the shorter sheet.
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation { scroll.scrollTo(choice.id, anchor: .center) }
         }

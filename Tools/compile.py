@@ -162,11 +162,9 @@ def main():
     for v in muni.values():
         v["patterns"] = [p for _, p in sorted(v["patterns"], key=lambda item: item[0])[:2]]
 
-    bartcodes = {"Yellow-S":"B-Y", "Yellow-N":"B-Y", "Red-S":"B-R", "Red-N":"B-R",
-                 "Green-S":"B-G", "Green-N":"B-G", "Blue-S":"B-B", "Blue-N":"B-B"}
     bartnames = {"B-Y":"Yellow Line", "B-R":"Red Line", "B-G":"Green Line", "B-B":"Blue Line"}
-    # Choose only trips that serve the complete Daly City–Embarcadero segment.
-    # This excludes branches/short turns before frequency-based selection.
+    # Every BART line shares the track drawn from Millbrae to West Oakland, so all of
+    # them get the stations of one northbound Red Line trip, the only kind to serve it all.
     bart_zip = zipfile.ZipFile(ROOT / "Data/Raw/bart.zip")
     b_stops = {s["stop_id"]: s for s in table(bart_zip, "stops.txt")}
     b_times = defaultdict(list)
@@ -174,60 +172,28 @@ def main():
         b_times[t["trip_id"]].append(t)
     b_routes = {r["route_id"]: r for r in table(bart_zip, "routes.txt")}
     b_trips = table(bart_zip, "trips.txt")
-    station_ids = {}
-    for sid, stop in b_stops.items():
-        n = stop["stop_name"].lower()
-        for station, token in (("Daly City","daly city"), ("Balboa Park","balboa"),
-                               ("Glen Park","glen park"), ("24th St Mission","24th"),
-                               ("16th St Mission","16th"), ("Civic Center","civic center"),
-                               ("Powell St","powell"), ("Montgomery St","montgomery"),
-                               ("Embarcadero","embarcadero")):
-            if token in n:
-                station_ids[sid] = station
-    wanted = ["Daly City", "Balboa Park", "Glen Park", "24th St Mission",
-              "16th St Mission", "Civic Center", "Powell St", "Montgomery St", "Embarcadero"]
-    line_trips = defaultdict(list)
+    renamed = {"San Francisco International Airport": "SFO", "Millbrae (Caltrain Transfer Platform)": "Millbrae"}
+    forward = None
     for trip in b_trips:
-        short = b_routes[trip["route_id"]]["route_short_name"]
-        if short not in bartcodes:
+        if b_routes[trip["route_id"]]["route_short_name"] != "Red-N":
             continue
-        ordered = sorted(b_times[trip["trip_id"]], key=lambda r:int(r["stop_sequence"]))
-        sequence = [station_ids.get(r["stop_id"]) for r in ordered]
-        if not all(station in sequence for station in wanted):
+        codes = [r["stop_id"] for r in sorted(b_times[trip["trip_id"]], key=lambda r:int(r["stop_sequence"]))]
+        # Trains reverse at SFO, which the feed lists as two stops.
+        codes = [c for i, c in enumerate(codes) if i == 0 or c != codes[i-1]]
+        stations = [c.split("-")[0] for c in codes]
+        if stations[0] != "W40" or "M10" not in stations:
             continue
-        line_trips[bartcodes[short]].append((short, trip, ordered))
-    bart = {}
-    for rid in bartnames:
-        directional = [x for x in line_trips[rid]]
-        # Keep one representative per named route/direction; use most common trip
-        # among the valid full-segment candidates.
-        for short in sorted({x[0] for x in directional}):
-            candidates = [x for x in directional if x[0] == short]
-            trip = candidates[0][1]
-            ordered = candidates[0][2]
-            a, b = next(i for i,r in enumerate(ordered) if station_ids.get(r["stop_id"]) == "Daly City"), next(i for i,r in enumerate(ordered) if station_ids.get(r["stop_id"]) == "Embarcadero")
-            subset = ordered[min(a,b):max(a,b)+1]
-            # The requested common segment is always stored southbound.
-            if a > b:
-                subset.reverse()
-            stopobjs = [{"id": r["stop_id"], "name": b_stops[r["stop_id"]]["stop_name"],
-                         "lat": float(b_stops[r["stop_id"]]["stop_lat"]),
-                         "lon": float(b_stops[r["stop_id"]]["stop_lon"])} for r in subset]
-            shape = [(s["lat"], s["lon"]) for s in stopobjs]
-            bart.setdefault(rid, {"id":rid, "name":bartnames[rid], "mode":"bart", "patterns":[]})
-            bart[rid]["patterns"].append({"destination":stopobjs[-1]["name"], "stops":stopobjs, "shape":shape})
-    for v in bart.values():
-        # Northbound and southbound feed routes both become the same requested
-        # city segment; pattern 0 is always Daly City -> Embarcadero.
-        if len(v["patterns"]) >= 2:
-            forward = v["patterns"][0]
-            reverse = dict(forward)
-            reverse["stops"] = list(reversed(forward["stops"]))
-            reverse["shape"] = [(s["lat"],s["lon"]) for s in reverse["stops"]]
-            reverse["destination"] = reverse["stops"][-1]["name"]
-            v["patterns"] = [forward, reverse]
+        forward = [{"id": c, "name": renamed.get(b_stops[c]["stop_name"], b_stops[c]["stop_name"]),
+                    "lat": float(b_stops[c]["stop_lat"]), "lon": float(b_stops[c]["stop_lon"])}
+                   for c in codes[:stations.index("M10")+1]]
+        break
+    def pattern(stops):
+        return {"destination": stops[-1]["name"], "stops": stops, "shape": [(s["lat"], s["lon"]) for s in stops]}
+    # Pattern 0 is always Millbrae -> West Oakland.
+    bart = {rid: {"id": rid, "name": name, "mode": "bart", "patterns": [pattern(forward), pattern(forward[::-1])]}
+            for rid, name in bartnames.items()}
 
-    # Caltrain's local north/south weekday routes give the 4th & King–Bayshore pair.
+    # Caltrain's local north/south weekday routes give the 4th & King–Millbrae pair.
     ct = build("caltrain", {"Local Weekday", "Local Weekend"},
                lambda s,r:"train", lambda s:"CT", lambda s,r:"Caltrain")
     train = ct.get("CT")
@@ -238,7 +204,7 @@ def main():
             start = next((i for i,n in enumerate(names)
                           if ("san francisco" in n or "4th" in n)
                           and "south san francisco" not in n), 0)
-            end = next((i for i,n in enumerate(names) if "bayshore" in n), len(names)-1)
+            end = next((i for i,n in enumerate(names) if "millbrae" in n), len(names)-1)
             if start > end: start, end = end, start
             p["stops"] = p["stops"][start:end+1]
             p["destination"] = p["stops"][-1]["name"]
@@ -250,9 +216,9 @@ def main():
         second["shape"] = [(s["lat"], s["lon"]) for s in second["stops"]]
         second["destination"] = second["stops"][-1]["name"]
         train["patterns"] = [second, first]
-        if not train["patterns"][0]["stops"][0]["name"].lower().startswith("bayshore"):
+        if not train["patterns"][0]["stops"][0]["name"].lower().startswith("millbrae"):
             train["patterns"][0], train["patterns"][1] = train["patterns"][1], train["patterns"][0]
-        if not train["patterns"][0]["stops"][0]["name"].lower().startswith("bayshore"):
+        if not train["patterns"][0]["stops"][0]["name"].lower().startswith("millbrae"):
             train["patterns"][0]["stops"].reverse()
             train["patterns"][0]["shape"].reverse()
             train["patterns"][0]["destination"] = train["patterns"][0]["stops"][-1]["name"]
@@ -266,15 +232,15 @@ def main():
             assert pattern["stops"] and len(pattern["shape"]) >= 2
     for rid, line in bart.items():
         assert len(line["patterns"]) == 2
-        expected = ["Daly City", "Balboa Park", "Glen Park", "24th Street / Mission",
+        expected = ["Millbrae", "SFO", "San Bruno", "South San Francisco", "Colma", "Daly City", "Balboa Park", "Glen Park", "24th Street / Mission",
                     "16th Street / Mission", "Civic Center / UN Plaza", "Powell Street",
-                    "Montgomery Street", "Embarcadero"]
+                    "Montgomery Street", "Embarcadero", "West Oakland"]
         assert [s["name"] for s in line["patterns"][0]["stops"]] == expected, rid
-        assert len(line["patterns"][0]["shape"]) == 9
+        assert len(line["patterns"][0]["shape"]) == len(expected)
         assert line["patterns"][0]["shape"] == [
             (s["lat"], s["lon"]) for s in line["patterns"][0]["stops"]]
         assert line["patterns"][1]["stops"] == list(reversed(line["patterns"][0]["stops"]))
-    assert train["patterns"][0]["stops"][0]["name"].lower().startswith("bayshore")
+    assert train["patterns"][0]["stops"][0]["name"].lower().startswith("millbrae")
     assert train["patterns"][0]["stops"][-1]["name"].lower().startswith("san francisco")
     target = ROOT / "Transit/Resources/network.json"
     target.parent.mkdir(parents=True, exist_ok=True)

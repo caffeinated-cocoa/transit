@@ -15,8 +15,8 @@ struct BartFeed: Sendable {
     private static let maxHeaderAge: TimeInterval = 120
     /// A live header may be this many seconds ahead of the device clock.
     private static let maxHeaderLead: TimeInterval = 30
-    /// The Daly City to Embarcadero segment, the only part the map draws.
-    private static let sfStations: Set<String> = ["M90", "M80", "M70", "M60", "M50", "M40", "M30", "M20", "M16"]
+    /// Millbrae to West Oakland, the only part the map draws, in that order.
+    private static let drawnStations = ["W40", "Y10", "W30", "W20", "W10", "M90", "M80", "M70", "M60", "M50", "M40", "M30", "M20", "M16", "M10"]
     /// The feed leaves out each train's final stop, so its last listed station
     /// is the one before. San Bruno leads to either airport-area terminal.
     private static let destinations: [String: String] = [
@@ -119,8 +119,8 @@ struct BartFeed: Sendable {
             }
         }
 
-        let sf = stops.filter { sfStations.contains($0.station) }
-        guard let direction = directionIndex(sf), let last = stops.last else { return nil }
+        let drawn = stops.filter { drawnStations.contains($0.station) }
+        guard let direction = directionIndex(drawn), let last = stops.last else { return nil }
         return TrainRun(
             id: tripID.isEmpty ? entityID : tripID,
             line: "BART",
@@ -160,13 +160,16 @@ struct BartFeed: Sendable {
         return time
     }
 
-    /// Travel order decides direction when a trip has two SF calls. Otherwise the platform
-    /// decides: -2 faces Embarcadero (0) and -1 faces Daly City (1). Other platforms are unknown.
-    private static func directionIndex(_ sf: [Stop]) -> Int? {
-        if let first = sf.first, let last = sf.last, first.number != last.number {
-            return first.number > last.number ? 0 : 1
+    /// Travel order decides direction when a trip has two calls on the map. Otherwise the platform
+    /// decides: -2 faces Oakland (0) and -1 faces Millbrae (1). Other platforms are unknown.
+    private static func directionIndex(_ drawn: [Stop]) -> Int? {
+        guard let first = drawn.first, let last = drawn.last else { return nil }
+        if first.station != last.station, let a = drawnStations.firstIndex(of: first.station), let b = drawnStations.firstIndex(of: last.station) {
+            return a < b ? 0 : 1
         }
-        switch sf.first?.platform ?? "" {
+        // A train toward the city would still have more of these ahead of it.
+        if first.station == "Y10" || first.station == "W40" { return 1 }
+        switch first.platform {
         case "2": return 0
         case "1": return 1
         default: return nil
@@ -184,7 +187,6 @@ struct BartFeed: Sendable {
 
         var station: String { String(id.prefix { $0 != "-" }) }
         var platform: String { String(id.drop { $0 != "-" }.dropFirst()) }
-        var number: Int { Int(station.dropFirst()) ?? 0 }
     }
 
     private struct Tag {

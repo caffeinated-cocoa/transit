@@ -162,11 +162,17 @@ struct MapTests {
         gap("B-Y", "14", at: point(400, 490), atLeast: 18)
         gap("B-Y", "14R", at: point(360, 600), atLeast: 18)
         // Duboce, Church, 16th and Castro.
-        for y: CGFloat in [360, 420, 500] {
-            gap("22", "24", at: point(310, min(y, 450)), atLeast: 30)
+        for y: CGFloat in [360, 385] {
+            gap("22", "24", at: point(310, y), atLeast: 30)
         }
-        for y: CGFloat in [390, 430, 500] {
-            gap("J", "22", at: point(345, y == 462 ? 430 : y), atLeast: 30)
+        for y: CGFloat in [376, 500] {
+            gap("J", "22", at: point(345, y), atLeast: 30)
+        }
+        // Markers that join lines are level, upright or square across Market, and never long.
+        for bar in Drawing.bars(on: Schematic(lines: lines).tracks) {
+            let dx = bar.to.x - bar.from.x, dy = bar.to.y - bar.from.y
+            expect(abs(dx) < 0.01 || abs(dy) < 0.01 || abs(dx - dy) < 0.01, "[marker] \(bar.name) is crooked")
+            expect(distance(bar.from, bar.to) <= Drawing.longestBar + 0.01, "[marker] \(bar.name) is too long")
         }
         // Station names need room along Market for labelled vehicles.
         for id in ["F", "J", "B-Y"] {
@@ -311,8 +317,8 @@ struct MapTests {
     private static func checkBend(_ track: Track, label: String) {
         let path = track.points
         let north = nearestPoint(to: point(310, 250), on: path).distance
-        let corner = nearestPoint(to: point(310, 462), on: path).distance
-        let east = nearestPoint(to: point(440, 462), on: path).distance
+        let corner = nearestPoint(to: point(322, 402), on: path).distance
+        let east = nearestPoint(to: point(440, Grid.sixteenth), on: path).distance
         expect(north < 1 && corner < 8 && east < 1,
                "[\(label)] 22: major bend lost (distances \(fmt(north)), \(fmt(corner)), \(fmt(east)))")
     }

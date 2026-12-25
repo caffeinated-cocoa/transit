@@ -112,7 +112,7 @@ struct DepartureTests {
         precondition(metro.inbound.map(\.line) == ["N", "J"], "Any inbound train will do, soonest first")
         let outbound = metro.branches(inbound: false, after: now)
         precondition(outbound.map(\.line) == ["J", "N"] && outbound.map(\.departures.count) == [2, 1], "Outbound, each line is listed apart")
-        precondition(metro.next.id == "N")
+        precondition(metro.split.map(\.id) == ["J", "N"] && metro.split.map(\.inbound.count) == [1, 1] && metro.split[1].outbound.count == 1)
         precondition(metro.branches(inbound: true, after: now).map(\.destination) == ["Downtown"])
         precondition(lines[0].shortDestination(inbound: false) == "Balboa Park")
         func row(_ id: String, _ metres: Double) -> Departures.Row {
@@ -120,7 +120,8 @@ struct DepartureTests {
         }
         let ordered = Departures.roughlyByDistance([row("24", 700), row("N", 40), row("J", 390), row("22", 900), row("K", 200), row("F", 440)])
         precondition(ordered.map(\.id) == ["F", "J", "K", "N", "22", "24"], "Similar distances go by name")
-        precondition(Departures.rows(lat: 37.72, lon: -122.5, lines: lines, observations: [], now: now).isEmpty)
+        precondition(Departures.rows(lat: 37.72, lon: -122.5, lines: lines, observations: [], now: now).count == 2,
+                     "A line far away still has a closest stop")
     }
 
     static func rail() {

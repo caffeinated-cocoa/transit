@@ -15,7 +15,7 @@ struct PlaceEditor: View {
                     Text(PlaceRows.privacy)
                 }
             }
-            .navigationTitle("Saved Places")
+            .navigationTitle("Edit Places")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -30,12 +30,13 @@ struct PlaceEditor: View {
 /// What a tap on a place's row opens.
 enum PlaceSheet: Identifiable {
     /// The name is nil for a place that has yet to be named.
-    case find(name: String?, icon: String)
+    case find(name: String?, icon: String, isNew: Bool = true)
+    /// Home and Work have only an address, so they go to `find` instead.
     case edit(Place)
 
     var id: String {
         switch self {
-        case let .find(name, _): "find \(name ?? "")"
+        case let .find(name, _, _): "find \(name ?? "")"
         case let .edit(place): place.id.uuidString
         }
     }
@@ -47,8 +48,8 @@ extension View {
         self.sheet(item: sheet) { item in
             NavigationStack {
                 switch item {
-                case let .find(name, icon):
-                    NewPlace(name: name, icon: icon) { place in
+                case let .find(name, icon, isNew):
+                    NewPlace(name: name, icon: icon, isNew: isNew) { place in
                         if name == nil { places.wrappedValue.append(place) } else { places.wrappedValue.replaceByIcon([place]) }
                     }
                 case let .edit(place):
@@ -61,6 +62,14 @@ extension View {
                 }
             }
         }
+        // Places saved before addresses were kept.
+        .task {
+            for place in places.wrappedValue where place.address == nil {
+                let item = try? await MKReverseGeocodingRequest(location: CLLocation(latitude: place.lat, longitude: place.lon))?.mapItems.first
+                guard let address = item?.address?.shortAddress, let index = places.wrappedValue.firstIndex(where: { $0.id == place.id }) else { continue }
+                places.wrappedValue[index].address = address
+            }
+        }
     }
 }
 
@@ -69,7 +78,7 @@ private extension Place {
     var isUsual: Bool { ["house.fill", "briefcase.fill"].contains(icon) }
 }
 
-/// Home, Work and anywhere else, as rows of a list. Setup and Saved Places share them.
+/// Home, Work and anywhere else, as rows of a list. Setup and Edit Places share them.
 struct PlaceRows: View {
     static let privacy = "Addresses are found using Apple Maps. Your places are stored only on your iPhone."
 
@@ -89,29 +98,37 @@ struct PlaceRows: View {
             row(place)
         } else {
             Button { sheet = .find(name: name, icon: icon) } label: {
-                LabeledContent { Text("Add").foregroundStyle(.tint) } label: { label(name, icon) }
+                LabeledContent { Text("Add").foregroundStyle(.tint) } label: { label(name, icon, nil) }
             }
         }
     }
 
     private func row(_ place: Place) -> some View {
-        Button { sheet = .edit(place) } label: {
-            LabeledContent { Text("Edit") } label: { label(place.name, place.icon) }
+        Button { sheet = place.isUsual ? .find(name: place.name, icon: place.icon, isNew: false) : .edit(place) } label: {
+            LabeledContent { Text("Edit") } label: { label(place.name, place.icon, place.address) }
         }
         .swipeActions {
             Button("Delete", role: .destructive) { places.removeAll { $0.id == place.id } }
         }
     }
 
-    private func label(_ name: String, _ icon: String) -> some View {
-        Label { Text(name).foregroundStyle(Color.primary) } icon: { Image(systemName: icon) }
+    private func label(_ name: String, _ icon: String, _ address: String?) -> some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(name).foregroundStyle(Color.primary)
+                if let address, address != name { Text(address).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1) }
+            }
+        } icon: {
+            Image(systemName: icon)
+        }
     }
 }
 
-/// Finds somewhere new, then asks for a name unless it's Home or Work.
+/// Finds somewhere, then asks for a name unless it's Home or Work.
 private struct NewPlace: View {
     let name: String?
     let icon: String
+    let isNew: Bool
     let onAdd: (Place) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -119,12 +136,12 @@ private struct NewPlace: View {
 
     var body: some View {
         PlaceFinder(prompt: name.map { "\($0) Address" } ?? "Place or Address") { title, coordinate in
-            let place = Place(name: name ?? title, icon: icon, lat: coordinate.latitude, lon: coordinate.longitude)
+            let place = Place(name: name ?? title, icon: icon, lat: coordinate.latitude, lon: coordinate.longitude, address: title)
             guard name != nil else { return found = place }
             onAdd(place)
             dismiss()
         }
-        .navigationTitle(name.map { "Add \($0)" } ?? "Add Place")
+        .navigationTitle(name.map { isNew ? "Add \($0)" : "Change \($0)" } ?? "Add Place")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { dismiss() }
@@ -163,13 +180,16 @@ private struct EditPlace: View {
 
     var body: some View {
         Form {
-            if !place.isUsual { PlaceFields(place: $place) }
+            PlaceFields(place: $place)
             Section {
+                if let address = place.address { Text(address) }
                 Button("Change Address") { finding = true }
-                Button("Delete \(place.isUsual ? place.name : "Place")", role: .destructive) { onDelete(); dismiss() }
+            }
+            Section {
+                Button("Delete Place", role: .destructive) { onDelete(); dismiss() }
             }
         }
-        .navigationTitle(place.isUsual ? place.name : "Edit Place")
+        .navigationTitle("Edit Place")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -181,9 +201,10 @@ private struct EditPlace: View {
             }
         }
         .navigationDestination(isPresented: $finding) {
-            PlaceFinder(prompt: "Address") { _, coordinate in
+            PlaceFinder(prompt: "Address") { title, coordinate in
                 place.lat = coordinate.latitude
                 place.lon = coordinate.longitude
+                place.address = title
                 finding = false
             }
             .navigationTitle("Change Address")
@@ -239,7 +260,7 @@ private struct PlaceFinder: View {
     let onChoose: (String, CLLocationCoordinate2D) -> Void
 
     @State private var search = PlaceSearch()
-    @State private var searching = true
+    @FocusState private var typing: Bool
 
     var body: some View {
         List(search.results, id: \.self) { result in
@@ -265,9 +286,17 @@ private struct PlaceFinder: View {
                                        description: Text("Check your internet connection and try again."))
             }
         }
-        .searchable(text: $search.query, isPresented: $searching,
+        .searchable(text: $search.query,
                     placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        .searchFocused($typing)
         .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .task {
+            // Brings up the keyboard. A page sliding in ignores this until it settles.
+            for _ in 0..<8 where !typing {
+                typing = true
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+        }
         .textContentType(.fullStreetAddress)
         .autocorrectionDisabled()
         .navigationBarTitleDisplayMode(.inline)
@@ -298,7 +327,7 @@ private final class PlaceSearch: NSObject, @preconcurrency MKLocalSearchComplete
             } else {
                 // Earlier matches stay until the next ones arrive.
                 if results.isEmpty, state != .empty { state = .searching }
-                completer.queryFragment = query
+                completer.queryFragment = streetAddress(query)
             }
         }
     }

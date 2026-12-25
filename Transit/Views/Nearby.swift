@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A line in the panel's table, with departures when it stops nearby.
+/// A line in the panel's table, with departures once there's somewhere to look from.
 struct LineRow: View {
     let lines: [Line]
     let title: String
@@ -14,7 +14,7 @@ struct LineRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 LineBadges(lines: lines, selected: selectedLine)
-                    .frame(minWidth: 62, alignment: .leading)
+                    .frame(minWidth: 70, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .lineLimit(1)
@@ -34,6 +34,7 @@ struct LineRow: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .listRowBackground(selected ? Color(.systemFill) : nil)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(lines.count > 1 ? "Shows each line" : "")
     }
 
     /// "Downtown    4, 12 min"
@@ -41,8 +42,8 @@ struct LineRow: View {
         let minutes = branch.departures.map { $0.minutes(from: now) }
         var list = Text("")
         for (index, value) in minutes.enumerated() {
-            let time = Text(value == 0 ? "Now" : "\(value)").fontWeight(index == 0 ? .bold : .regular)
-            let ending = Text(index < minutes.count - 1 ? ", " : value == 0 ? "" : " min").foregroundStyle(.secondary)
+            let time = Text(value == 0 ? "<1" : "\(value)").fontWeight(index == 0 ? .bold : .regular)
+            let ending = Text(index < minutes.count - 1 ? ", " : " min").foregroundStyle(.secondary)
             list = Text("\(list)\(time)\(ending)")
         }
         return HStack(spacing: 8) {
@@ -51,9 +52,13 @@ struct LineRow: View {
             Spacer(minLength: 0)
             (minutes.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
                 .layoutPriority(1)
-                .accessibilityLabel(minutes.isEmpty ? "no times" : minutes.map { $0 == 0 ? "now" : "\($0) minutes" }.joined(separator: ", "))
+                .accessibilityLabel(minutes.isEmpty ? "no times" : minutes.map(spokenMinutes).joined(separator: ", "))
         }
     }
+}
+
+private func spokenMinutes(_ minutes: Int) -> String {
+    minutes == 0 ? "less than 1 minute" : minutes == 1 ? "1 minute" : "\(minutes) minutes"
 }
 
 extension Departures.Departure {
@@ -70,23 +75,34 @@ struct NearbyStrip: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: Self.spacing) {
-                Text("IB").frame(height: Self.timeHeight)
-                Text("OB").frame(height: Self.timeHeight)
+                Text("Inbound").frame(height: Self.timeHeight)
+                Text("Outbound").frame(height: Self.timeHeight)
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
+            .fixedSize()
             .padding(.bottom, 6)
             .accessibilityHidden(true)
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
                     ForEach(rows) { column($0) }
                 }
-                .padding(.horizontal, 6)
+                .padding(.leading, Self.fade - 6)
+                .padding(.trailing, Self.fade)
             }
             .scrollIndicators(.hidden)
+            // Columns fade out before they reach the labels, and where there are more of them.
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade * 1.5)
+                }
+            }
         }
     }
 
+    private static let fade: CGFloat = 14
     private static let spacing: CGFloat = 1
     private static let timeHeight: CGFloat = 19
 
@@ -113,28 +129,22 @@ struct NearbyStrip: View {
 
     private func time(_ departures: [Departures.Departure], spoken: String) -> some View {
         let minutes = departures.first { $0.time > now }?.minutes(from: now)
-        return Group {
-            if minutes == 0 {
-                Text("Now")
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    // Room for two digits, so that every "min" lines up.
-                    Text("00").hidden().overlay(alignment: .trailing) {
-                        Text(minutes.map(String.init) ?? "–")
-                            .fixedSize()
-                            .foregroundStyle(minutes == nil ? .tertiary : .primary)
-                    }
-                    if minutes != nil {
-                        Text("min").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            // Room for two digits, so that every "min" lines up.
+            Text("00").hidden().overlay(alignment: .trailing) {
+                Text(minutes.map { $0 == 0 ? "<1" : "\($0)" } ?? "–")
+                    .fixedSize()
+                    .foregroundStyle(minutes == nil ? .tertiary : .primary)
+            }
+            if minutes != nil {
+                Text("min").font(.caption).foregroundStyle(.secondary)
             }
         }
         .font(.subheadline.weight(.semibold))
         .monospacedDigit()
         .contentTransition(.numericText())
         .frame(height: Self.timeHeight)
-        .accessibilityLabel("\(spoken), \(minutes.map { $0 == 0 ? "now" : "\($0) minutes" } ?? "no times")")
+        .accessibilityLabel("\(spoken), \(minutes.map(spokenMinutes) ?? "no times")")
     }
 }
 

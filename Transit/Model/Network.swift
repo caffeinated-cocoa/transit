@@ -47,6 +47,8 @@ struct Place: Codable, Hashable, Identifiable, Sendable {
     var icon: String
     var lat: Double
     var lon: Double
+    /// The street address, or what it was found as.
+    var address: String?
 }
 
 struct Park {

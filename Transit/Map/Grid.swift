@@ -29,10 +29,11 @@ enum Grid {
     static let fulton: CGFloat = 330
     /// Along the south edge of Golden Gate Park.
     static let lincoln: CGFloat = 398
+    /// Just above Castro Station, which is at 17th.
+    static let sixteenth: CGFloat = 414
     static let judah: CGFloat = 428
     static let lawton: CGFloat = 454
-    static let sixteenth: CGFloat = 462
-    static let eighteenth: CGFloat = 476
+    static let eighteenth: CGFloat = 456
     static let noriega: CGFloat = 480
     static let twentieth: CGFloat = 494
     static let quintara: CGFloat = 508
@@ -43,8 +44,10 @@ enum Grid {
     static let monterey: CGFloat = 575
     /// 30th Street and Cortland Avenue.
     static let cortland: CGFloat = 580
-    static let sloat: CGFloat = 584
+    /// Sloat, Monterey and Silver, in one straight run from the zoo to Bayview.
     static let silver: CGFloat = 600
+    /// Holloway, Ocean past City College, and Mansell.
+    static let holloway: CGFloat = 621
     static let ocean: CGFloat = 612
     static let geneva: CGFloat = 644
 

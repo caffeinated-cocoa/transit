@@ -41,6 +41,14 @@ struct BartTests {
         let away = try BartFeed.decode(feed([entity("e4", trip: "t4", stops: [stop("M50-1", departure: 100)])]))
         precondition(away.count == 1 && away[0].directionIndex == 1, "M50-1 should be direction 1")
 
+        let airport = try BartFeed.decode(feed([
+            entity("e6", trip: "in", stops: [stop("Y10-2", departure: 100), stop("W30-2", departure: 400), stop("M90-2", departure: 900)]),
+            entity("e7", trip: "out", stops: [stop("W20-1", departure: 100), stop("W30-1", departure: 300)]),
+            entity("e8", trip: "end", stops: [stop("Y10-2", departure: 100)]),
+            entity("e9", trip: "east", stops: [stop("M10-2", departure: 100), stop("K10-3", departure: 400)]),
+        ]))
+        precondition(airport.map(\.directionIndex) == [0, 1, 1, 0], "Trains beyond the city are on the map too")
+
         // Platform B has no direction, so a single call on it cannot be placed.
         let unknown = try BartFeed.decode(feed([entity("e5", trip: "t5", stops: [stop("M50-B", departure: 100)])]))
         precondition(unknown.isEmpty, "A single call on platform B should be dropped")
@@ -63,7 +71,7 @@ struct BartTests {
 
     static func nonSFTripsAndDestinations() throws {
         let runs = try BartFeed.decode(feed([
-            entity("e7", trip: "t7", stops: [stop("M10-1", departure: 100), stop("A10-1", departure: 200)]),
+            entity("e7", trip: "t7", stops: [stop("A20-1", departure: 100), stop("A30-1", departure: 200)]),
             entity("e8", trip: "t8", stops: [
                 stop("M10-1", departure: 100),
                 stop("M20-2", arrival: 200, departure: 210),
@@ -71,7 +79,7 @@ struct BartTests {
                 stop("C80-1", arrival: 400, departure: 410),
             ]),
         ]))
-        precondition(runs.count == 1, "A trip with no SF call should be excluded")
+        precondition(runs.count == 1, "A trip that never reaches the map should be excluded")
         let run = runs[0]
         precondition(run.id == "t8" && run.line == "BART")
         precondition(run.directionIndex == 1, "M20 to M30 should be direction 1")

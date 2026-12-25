@@ -64,7 +64,12 @@ final class MapView: UIView, UIScrollViewDelegate {
 
     /// Everything the rider can pan to.
     private static let region = CGRect(x: -700, y: -900, width: 2_200, height: 2_600)
-    private static let riderScale: CGFloat = 1.3
+    /// The city itself, which the map opens on.
+    private static let city = CGRect(x: 18, y: 56, width: 604, height: 660)
+    /// Close enough to see each stop and vehicle.
+    private static let riderScale: CGFloat = 2.4
+    /// The closest that a few chosen lines are framed.
+    private static let networkScale: CGFloat = 1.3
     /// A focused line is never shown smaller than this.
     private static let widestFocus: CGFloat = 0.85
 
@@ -79,8 +84,6 @@ final class MapView: UIView, UIScrollViewDelegate {
     private var riderFocus: Motion.Focus?
     private var link: CADisplayLink?
     private var placed = false
-    private var foundRider = false
-    private var navigated = false
     private var lastSize = CGSize.zero
 
     override init(frame: CGRect) {
@@ -133,11 +136,11 @@ final class MapView: UIView, UIScrollViewDelegate {
         place()
         if placed, let old, old.move.id != new.move.id {
             switch new.move.target {
-            case .rider: centerOnRider(animated: true)
+            case .rider: centerOnRider()
             case .line: frameLine()
             case .network:
                 let network = network
-                go(to: CGPoint(x: network.midX, y: network.midY), scale: min(overviewScale, Self.riderScale), animated: true)
+                go(to: CGPoint(x: network.midX, y: network.midY), scale: min(scale(toFit: network), Self.networkScale), animated: true)
             }
         }
         updateLink()
@@ -164,7 +167,7 @@ final class MapView: UIView, UIScrollViewDelegate {
         let center = placed ? self.center(of: lastSize) : nil
         lastSize = bounds.size
         scroll.frame = bounds
-        scroll.minimumZoomScale = max(bounds.width / Self.region.width, bounds.height / Self.region.height, overviewScale * 0.5)
+        scroll.minimumZoomScale = max(bounds.width / Self.region.width, bounds.height / Self.region.height, scale(toFit: Self.city) * 0.5)
         scroll.maximumZoomScale = 5
         // Rotating keeps the same spot in the middle.
         if let center { go(to: center, scale: scroll.zoomScale, animated: false) }
@@ -185,34 +188,29 @@ final class MapView: UIView, UIScrollViewDelegate {
     }
 
     private var network: CGRect {
-        let points = content?.tracks.flatMap(\.points) ?? []
+        // BART and Caltrain go on for miles.
+        let points = content?.tracks.flatMap(\.points).filter(Self.city.contains) ?? []
         guard let first = points.first else { return CGRect(x: 0, y: 0, width: 660, height: 700) }
         return points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -28, dy: -28)
     }
 
-    private var overviewScale: CGFloat {
-        let open = open(bounds.size), network = network
-        return min(open.width / network.width, open.height / network.height)
+    private func scale(toFit area: CGRect) -> CGFloat {
+        let open = open(bounds.size)
+        return min(open.width / area.width, open.height / area.height)
     }
 
-    /// Opens on the rider, or on the whole network until their position is known.
+    /// Opens on the whole city, to get oriented. The location button moves in from there.
     private func place() {
         // Not before `layoutSubviews` has sized the scroll view.
         guard bounds.width > 0, lastSize == bounds.size, content != nil else { return }
-        if !placed {
-            placed = true
-            let network = network
-            go(to: CGPoint(x: network.midX, y: network.midY), scale: overviewScale, animated: false)
-        }
-        guard content?.focus != nil, !foundRider else { return }
-        foundRider = true
-        // Follow the first position only; after that the map is the rider's to move.
-        if !navigated { centerOnRider(animated: false) }
+        guard !placed else { return }
+        placed = true
+        go(to: CGPoint(x: Self.city.midX, y: Self.city.midY), scale: scale(toFit: Self.city), animated: false)
     }
 
-    private func centerOnRider(animated: Bool) {
+    private func centerOnRider() {
         guard let focus = content?.focus else { return }
-        go(to: Schematic.project(lat: focus.latitude, lon: focus.longitude), scale: max(Self.riderScale, overviewScale), animated: animated)
+        go(to: Schematic.project(lat: focus.latitude, lon: focus.longitude), scale: Self.riderScale, animated: true)
     }
 
     /// Goes to the line's closest stop, with the rider and the vehicles coming their way where they fit.
@@ -231,7 +229,7 @@ final class MapView: UIView, UIScrollViewDelegate {
         } else {
             guard let first = track.points.first else { return }
             area = CGRect(origin: first, size: .zero)
-            extras = track.points
+            extras = track.points.filter(Self.city.contains)
         }
         for point in extras {
             let wider = area.union(CGRect(origin: point, size: .zero))
@@ -284,10 +282,9 @@ final class MapView: UIView, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { world }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { navigated = true }
-
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         tiles.last?.cover(visible, spare: 160 / scroll.zoomScale)
+        vehicles.mapMoved()
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -298,14 +295,18 @@ final class MapView: UIView, UIScrollViewDelegate {
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        navigated = true
+        // Settles on the whole city when a pinch ends close to it.
+        let whole = self.scale(toFit: Self.city), middle = center(of: bounds.size)
+        if abs(log(scale / whole)) < 0.16, hypot(middle.x - Self.city.midX, middle.y - Self.city.midY) < 220 {
+            if abs(scale / whole - 1) > 0.005 { UIImpactFeedbackGenerator(style: .light, view: self).impactOccurred() }
+            return go(to: CGPoint(x: Self.city.midX, y: Self.city.midY), scale: whole, animated: true)
+        }
         if let set = tiles.last, abs(set.scale / scale - 1) > 0.01 { redraw() }
     }
 
     // MARK: - Taps
 
     @objc private func zoomIn(_ gesture: UITapGestureRecognizer) {
-        navigated = true
         let point = gesture.location(in: world), scale = min(scroll.zoomScale * 2, scroll.maximumZoomScale)
         let screen = gesture.location(in: self), middle = open(bounds.size)
         // Keep the tapped spot under the finger.

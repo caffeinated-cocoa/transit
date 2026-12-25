@@ -27,7 +27,7 @@ extension Schematic {
             (728, -6), (708, -56),
         ]),
         area("San Bruno Mountain", [
-            (330, 722), (368, 712), (414, 728), (470, 756), (476, 782), (442, 790),
+            (330, 722), (368, 712), (414, 728), (460, 752), (466, 780), (438, 790),
             (400, 770), (356, 766), (326, 746),
         ], radius: 22),
         area("Sweeney Ridge", [
@@ -81,8 +81,8 @@ extension Schematic {
         MapLabel(name: "FREMONT", point: point(900, 1080)),
 
         MapLabel(name: "PACIFICA", point: point(100, 768)),
-        MapLabel(name: "SOUTH SAN FRANCISCO", point: point(420, 830)),
-        MapLabel(name: "SAN MATEO", point: point(480, 960)),
+        MapLabel(name: "SOUTH SAN FRANCISCO", point: point(410, 824)),
+        MapLabel(name: "SAN MATEO", point: point(520, 1000)),
 
         MapLabel(name: "PALO ALTO", point: point(596, 1190)),
         MapLabel(name: "SAN JOSE", point: point(812, 1500)),
@@ -97,7 +97,8 @@ extension Schematic {
         MapLabel(name: "Lake Merritt", point: point(698, 190), icon: "bird.fill"),
         MapLabel(name: "OAK", point: point(674, 416), icon: "airplane"),
 
-        MapLabel(name: "SFO", point: point(570, 830), icon: "airplane"),
+        MapLabel(name: "San Bruno\nMountain", point: point(392, 752), icon: "mountain.2.fill"),
+        MapLabel(name: "SFO", point: point(556, 838), icon: "airplane"),
         MapLabel(name: "Mavericks", point: point(2, 990), icon: "surfboard.fill"),
 
         MapLabel(name: "Stanford", point: point(584, 1256), icon: "graduationcap.fill"),

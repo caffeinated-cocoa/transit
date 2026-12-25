@@ -71,7 +71,8 @@ struct ContactCardButton: View {
                     problems.append("\(entry.name) wasn’t added because it’s outside San Francisco.")
                     continue
                 }
-                places.append(Place(name: entry.name, icon: entry.icon, lat: coordinate.latitude, lon: coordinate.longitude))
+                places.append(Place(name: entry.name, icon: entry.icon, lat: coordinate.latitude, lon: coordinate.longitude,
+                                    address: streetAddress(entry.address)))
             }
             working = false
             let added = places.isEmpty ? [] : ["\(places.map(\.name).joined(separator: " and ")) added."]

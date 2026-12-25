@@ -122,8 +122,8 @@ extension Schematic {
     /// street is that line's own geometry. They never depend on the selection.
     /// Each ends at the water or on another street, never in the middle of nowhere.
     static let streets: [Street] = [
-        Street("Market St", [(269, 441), (546.2, 163.8)], major: true),
-        Street("Mission St", [(561.6, 206.4), (420, 348), (420, 568), (294, 694)], major: true),
+        Street("Market St", [(269, 441), (551.6, 158.4)], major: true),
+        Street("Mission St", [(567.4, 200.6), (420, 348), (420, 568), (294, 694)], major: true),
         Street("Geary Blvd", [(33.4, 250), (460, 250)], major: true),
         Street("Great Highway", inland(greatHighway, -2), major: true),
         Street("Divisadero St", [(269, 165), (269, 441)], major: true),
@@ -136,13 +136,13 @@ extension Schematic {
         Street("Geneva Ave", [(466, 644), (344, 644)], major: true),
         Street("Portola Dr", [(176, 534), (269, 441)]),
         Street("24th St", [(269, 520), (525, 520)]),
-        Street("16th St", [(269, 462), (545, 462)]),
+        Street("16th St", [(296, 414), (545, 414)]),
         Street("Fillmore St", [(310, 165), (310, 300)]),
         Street("Church St", [(345, 365), (345, 643)]),
         Street("Haight St", [(229, 350), (229, 300), (410, 300)]),
         Street("Judah St", [(30.2, 428), (188, 428), (229, 387), (229, 350)]),
         Street("Taraval St", [(28.6, 534), (176, 534)]),
-        Street("Ocean Ave", [(120, 590), (255, 590), (277, 612), (376, 612)]),
+        Street("Ocean Ave", [(120, 590), (258, 590), (280, 612), (376, 612)]),
         Street("Columbus Ave", [(491, 219), (380, 108)]),
     ]
 
@@ -169,8 +169,8 @@ extension Schematic {
 
     /// The Embarcadero is the city's edge from Fisherman's Wharf to the ballpark.
     private static let embarcadero = soften(points([
-        (380, 69.7), (400, 68), (446, 76), (478, 84), (500, 96), (532, 128), (540, 154), (558, 172),
-        (562, 200), (574, 222), (574, 282),
+        (380, 69.7), (400, 68), (446, 76), (478, 84), (500, 96), (532, 128), (546, 150), (567, 171),
+        (570, 200), (573, 222), (573, 282),
     ]), radius: 11)
 
     /// So is the Great Highway along Ocean Beach, before it turns inland below Lake Merced.
@@ -183,7 +183,7 @@ extension Schematic {
         (146, 128), (160, 104), (176, 96), (192, 108), (226, 116), (270, 112),
         (296, 100), (318, 104), (332, 88), (352, 72),
     ]) + embarcadero + points([
-        (574, 292), (586, 318), (572, 338), (560, 348), (553, 353),
+        (573, 292), (586, 318), (572, 338), (560, 348), (553, 353),
         (553, 359), (566, 361), (568, 374), (562, 430), (572, 460), (594, 468),
         (592, 476), (582, 478), (594, 486), (590, 498), (564, 503), (562, 516),
         (553, 524), (553, 531), (568, 533), (604, 548), (610, 560), (594, 568),
@@ -270,7 +270,7 @@ extension Schematic {
             (34, 340), (212, 340), (212, 350), (244, 350), (244, 361), (212, 361),
             (212, 388), (34, 388),
         ]), radius: 4, closed: true)),
-        block("Dolores Park", x: 351, y: 478, width: 22, height: 34, radius: 4),
+        block("Dolores Park", x: 351, y: 460, width: 22, height: 32, radius: 4),
     ] + surveyedParks()
 
     private static func block(
@@ -282,8 +282,8 @@ extension Schematic {
     }
 
     static let lakeMerced = points([
-        (64, 604), (80, 612), (90, 628), (80, 640), (68, 644), (76, 658),
-        (86, 662), (82, 674), (62, 676), (48, 662), (54, 640), (46, 620), (52, 608),
+        (77, 610), (93, 615), (103, 625), (93, 633), (81, 636), (89, 645), (99, 647),
+        (95, 655), (75, 656), (61, 647), (67, 633), (59, 620), (65, 613),
     ])
 
     /// City park outlines compiled by `Tools/parks.py`, bent to fit the diagram.
@@ -330,9 +330,8 @@ extension Schematic {
         MapLabel(name: "de Young", point: point(182, 357), icon: "paintpalette.fill"),
         MapLabel(name: "Alcatraz", point: point(442, 54)),
         MapLabel(name: "Treasure Island", point: point(601, 144), icon: "sailboat.fill"),
-        MapLabel(name: "Ferry Building", point: point(574, 184), icon: "ferry.fill"),
+        MapLabel(name: "Ferry Building", point: point(556, 168), icon: "ferry.fill"),
         MapLabel(name: "Oracle Park", point: point(572, 321), icon: "baseball.fill", beside: true),
-        MapLabel(name: "Exploratorium", point: point(549, 124), icon: "atom"),
         MapLabel(name: "Lands End", point: point(80, 222), icon: "water.waves"),
         MapLabel(name: "Twin\nPeaks", point: point(248, 506), icon: "mountain.2.fill"),
         // The east side.
@@ -344,10 +343,14 @@ extension Schematic {
         MapLabel(name: "Candlestick", point: point(534, 652), icon: "wind"),
         MapLabel(name: "Cow Palace", point: point(398, 692), icon: "ticket.fill"),
         // The middle and the west.
-        MapLabel(name: "Gay Beach", point: point(361, 503), icon: "sun.max.fill"),
+        MapLabel(name: "Gay Beach", point: point(362, 482), icon: "sun.max.fill"),
+        MapLabel(name: "Sutro Tower", point: point(212, 456), icon: "antenna.radiowaves.left.and.right"),
+        MapLabel(name: "Skatepark", point: point(338, 660), icon: "skateboard.fill"),
+        MapLabel(name: "SF Zoo", point: point(70, 576), icon: "pawprint.fill"),
+        MapLabel(name: "Lake Merced", point: point(82, 634), icon: "oar.2.crossed"),
         MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
         MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
-        MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),
+        MapLabel(name: "Stern Grove", point: point(182, 566), icon: "music.mic"),
         MapLabel(name: "Fort Funston", point: point(52, 718), icon: "paperplane.fill"),
     ]
 
@@ -403,10 +406,10 @@ extension Schematic {
             (37.80259, -122.43668, 310, 135),
             (37.79272, -122.43303, 310, 205),
             (37.79481, -122.40808, 432, 182),
-            (37.79313, -122.39643, 505, 205),
-            (37.78879, -122.40213, 480, 230),
-            (37.78430, -122.40782, 455, 255),
-            (37.77924, -122.41422, 430, 280),
+            (37.79313, -122.39643, 507.5, 202.5),
+            (37.78879, -122.40213, 482.5, 227.5),
+            (37.78430, -122.40782, 457.5, 252.5),
+            (37.77924, -122.41422, 432.5, 277.5),
             (37.77523, -122.41934, 392, 314),
             (37.78440, -122.43281, 310, 250),
             (37.78337, -122.43941, 269, 250),
@@ -414,12 +417,13 @@ extension Schematic {
             (37.76733, -122.42932, 350, 360),
             (37.76268, -122.43529, 285, 425),
             (37.77627, -122.39417, 515, 340),
-            (37.76850, -122.38918, 545, 425),
-            (37.76518, -122.41975, 400, 462),
+            (37.76850, -122.38918, 545, 393),
+            (37.76518, -122.41975, 400, 414),
+            (37.76455, -122.42870, 345, 414),
             (37.75242, -122.41852, 400, 520),
             (37.76036, -122.50901, 48, 428),
             (37.76223, -122.46669, 180, 428),
-            (37.74817, -122.45919, 225, 485),
+            (37.74817, -122.45919, 229, 481),
             (37.74139, -122.46553, 190, 520),
             (37.74311, -122.47544, 120, 534),
             (37.73699, -122.50541, 50, 590),
@@ -427,7 +431,7 @@ extension Schematic {
             (37.73409, -122.39093, 520, 560),
             (37.73327, -122.43356, 342, 600),
             (37.72181, -122.44742, 298, 630),
-            (37.72134, -122.47518, 120, 638),
+            (37.72134, -122.47518, 120, 621),
             (37.70626, -122.46892, 266, 694),
             (37.70897, -122.40511, 470, 682),
             // Where streets of the `Grid` cross.
@@ -450,18 +454,18 @@ extension Schematic {
             (37.75344, -122.49520, 95, 480),
             (37.74851, -122.47602, 120, 508),
             (37.75412, -122.47645, 120, 480),
-            (37.73464, -122.47502, 120, 584),
+            (37.73464, -122.47502, 120, 600),
             (37.74783, -122.49489, 95, 508),
             (37.74737, -122.50496, 50, 508),
             (37.79854, -122.42406, 380, 180),
             (37.78759, -122.42170, 380, 238),
             (37.80492, -122.42532, 380, 125),
             (37.75308, -122.40639, 460, 520),
-            (37.76577, -122.40760, 460, 462),
+            (37.76577, -122.40760, 460, 414),
             (37.75254, -122.41412, 432, 520),
             (37.78979, -122.40410, 448, 238),
             (37.73965, -122.40704, 470, 580),
-            (37.76087, -122.43500, 269, 476),
+            (37.76087, -122.43500, 269, 456),
             (37.76065, -122.38863, 545, 494),
             (37.77023, -122.44537, 247, 300),
             (37.76925, -122.45296, 229, 300),
@@ -470,7 +474,7 @@ extension Schematic {
             (37.79717, -122.43553, 310, 180),
             (37.79920, -122.41906, 401, 180),
             (37.79101, -122.41752, 401, 227),
-            (37.76199, -122.40240, 484, 476),
+            (37.76199, -122.40240, 484, 456),
             (37.79380, -122.40955, 424, 216),
         ]
         return references.map { lat, lon, x, y in

@@ -4,7 +4,7 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 
 ## First launch and lines
 
-- Choose Lines / Choose the lines you ride most frequently to see them on your personalized transit map. / Search Lines · Next
+- Choose Lines / Choose the lines you ride most frequently to see them on your personalized transit map. / Search Lines · ✓ (spoken: Next)
 - See What’s Nearby / Transit SF uses your location to show nearby stops and the next buses and trains. / Your location stays on your iPhone. / Continue
 - iOS permission: Your location is used to show nearby stops and the next buses and trains.
 - Add Places / See home, work, and the places you visit most on your map. / Addresses are found using Apple Maps. Your places are stored only on your iPhone. / Continue · Set Up Later
@@ -13,16 +13,17 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 - This contact doesn’t have a home or work address.
 - The [Home / Work] address couldn’t be found.
 - [Home / Work] wasn’t added because it’s outside San Francisco.
-- Choose Lines / Your Lines / Search Lines · Cancel · Save
+- Choose Lines / Your Lines / Search Lines · ✕ · ✓ (spoken: Close, Save)
 - Muni Metro · BART · Caltrain · Streetcar · Cable Car · Bus
 - [line name] + Rapid
-- Daly City ↔ Embarcadero · San Francisco ↔ Peninsula
+- Peninsula ↔ East Bay · San Francisco ↔ Peninsula
 - Legal Notices · Done / Legal notices aren’t available.
 
 ## Map
 
-- Edit Lines · Saved Places · Legal Notices
-- [Balboa Park] [4] min · [Downtown] Now
+- Edit Lines · Edit Places · Legal Notices
+- Focus on a Line / Tap a line on the map or in Nearby to see when it’s coming.
+- [Balboa Park] [4] min · [Downtown] <1 min
 - Spoken: Transit map · Current Location · Show All Lines · Expand · Collapse · Shows more · Shows less
 - Transit Data: Updated [2:41 PM] · Updating… · Partially Available · Unavailable · Simulated / OK
 - Vehicles are simulated. To see live service, add a 511 key in Xcode.
@@ -34,20 +35,20 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 
 ## Places
 
-- Saved Places · Done, with the same rows and privacy text as setup
-- Add Home · Add Work · Add Place · Change Address / Home Address · Work Address · Place or Address · Address · Cancel
+- Edit Places · Done, with the same rows and privacy text as setup
+- Add Home · Add Work · Change Home · Change Work · Add Place · Change Address / Home Address · Work Address · Place or Address · Address · Cancel
 - No Results (the system’s own) · Search Not Available / Check your internet connection and try again.
 - This Place Is Outside San Francisco · This Place Couldn’t Be Found · OK
-- Name and Icon · Edit Place · Name · Icon · Add · Save · Cancel · Edit · Delete · Delete Home · Delete Work · Delete Place
+- Name and Icon · Edit Place · Name · Icon · Add · Save · Cancel · Edit · Delete · Delete Place
 - Spoken: Pin · Heart · Star · Food · Coffee · Gym · School · Friends · Shopping · Health
 
-- Development builds only: Erase All Settings / Erase All Settings? / This deletes your lines and places, and starts setup again.
+- Development builds only: Clear Settings / Clear Settings? / This deletes your lines and places, and starts setup again.
 
 ## Location and departures
 
 - Nearby · Near Home
-- Collapsed: IB · OB · [4] min · Now · – (spoken: Inbound, Outbound, [4] minutes, now, no times)
-- Expanded: [Downtown] [4, 12] min. K, L and M get a line each when they part ways: K [Balboa Park] · L [SF Zoo]. BART and Caltrain get one for each place their trains end: Antioch · Bay Point · Berryessa · Daly City · Dublin · Millbrae · Richmond · SFO/Millbrae · San Jose · Gilroy
+- Collapsed: Inbound · Outbound · [4] min · <1 min · – (spoken: Inbound, Outbound, [4] minutes, less than 1 minute, no times)
+- Expanded: [Downtown] [4, 12] min. K, L and M get a line each when they part ways: K [Balboa Park] · L [SF Zoo]. Tapping them gives each a row of its own. BART and Caltrain get one for each place their trains end: Antioch · Bay Point · Berryessa · Daly City · Dublin · Millbrae · Richmond · SFO/Millbrae · San Jose · Gilroy
 - Short destinations, inbound / outbound: BART East Bay / Daly City · Caltrain San Francisco / Peninsula · J, K, M Downtown / Balboa Park · L Downtown / SF Zoo · N Caltrain / Ocean Beach · T Chinatown / Sunnydale · F Wharf / Castro · 22 Marina / Mission Bay · 24 Pac Heights / Bayview · the rest are in `Destinations.swift`
 - Use Current Location · Locating…
 - Location Access Is Off / To see what’s nearby, allow location access in Settings. / Settings · Cancel
@@ -55,6 +56,6 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 
 ## Map names
 
-- Neighborhoods, each with an emblem: CASTRO rainbow flag · SOMA leather pride flag · MISSION papel picado · TENDERLOIN transgender flag · CHINATOWN lantern · NORTH BEACH coffee · NOB HILL top hat · MARINA Palace of Fine Arts · PACIFIC HEIGHTS gem · JAPANTOWN Peace Pagoda · HAIGHT peace sign · RICHMOND onion dome · SUNSET fog · PRESIDIO tree · NOE VALLEY stroller · POTRERO HILL beer · DOGPATCH hammer · BAYVIEW theater masks · EXCELSIOR globe
-- Sights: City Hall · Golden Gate Park · de Young · Windmills · Gay Beach · Alcatraz · Treasure Island · Ferry Building · Oracle Park · Exploratorium · Lands End · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Stern Grove · Fort Funston
-- Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford
+- Neighborhoods, each with an emblem: CASTRO rainbow flag · SOMA leather pride flag · MISSION papel picado · TENDERLOIN transgender flag · CHINATOWN lantern · NORTH BEACH coffee · MARINA Palace of Fine Arts · PACIFIC HEIGHTS gem · JAPANTOWN Peace Pagoda · HAIGHT peace sign · RICHMOND onion dome · SUNSET fog · PRESIDIO tree · NOE VALLEY stroller · POTRERO HILL beer · DOGPATCH hammer · BAYVIEW theater masks · EXCELSIOR globe · PORTOLA flower · INGLESIDE sundial
+- Sights: City Hall · Golden Gate Park · de Young · Windmills · Gay Beach · Alcatraz · Treasure Island · Ferry Building · Oracle Park · Lands End · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Stern Grove · Fort Funston · Sutro Tower · Skatepark · SF Zoo · Lake Merced
+- Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · San Bruno Mountain · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford

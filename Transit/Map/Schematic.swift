@@ -61,8 +61,8 @@ struct Schematic {
 
         func marketStops(_ id: String, through lastX: CGFloat) -> [MapStop] {
             let stations: [(String, CGFloat)] = [
-                ("Embarcadero", 505), ("Montgomery", 480), ("Powell", 455),
-                ("Civic Center", 430), ("Van Ness", 405), ("Church", 356), ("Castro", 280),
+                ("Embarcadero", 507.5), ("Montgomery", 482.5), ("Powell", 457.5),
+                ("Civic Center", 432.5), ("Van Ness", 405), ("Church", 356), ("Castro", 280),
             ]
             return stations.filter { $0.1 >= lastX }.map { name, x in
                 let subwayTerminal = name == "Embarcadero" && ["J", "K", "L", "M"].contains(id)
@@ -103,7 +103,10 @@ struct Schematic {
             return vanNess(corridors: c)
         case "22":
             return Drawing(
-                vertices: points([(310, 135), (310, 462), (505, 462), (525, 442), (525, 398)]),
+                vertices: points([
+                    // Crosses Market squarely, at Church Station.
+                    (310, 135), (310, 390), (334, Grid.sixteenth), (511, Grid.sixteenth), (525, 400), (525, 368),
+                ]),
                 stops: [
                     stop("Marina", 310, 135, .terminal),
                     stop("Lombard", 310, 165, .local),
@@ -111,18 +114,18 @@ struct Schematic {
                     stop("Japantown", 310, 250),
                     stop("Fillmore & Hayes", 310, 275, .local),
                     stop("Duboce", 310, 320, .transfer),
-                    stop("Church & 14th", 310, 385, .local),
-                    stop("16th & Church", 345, 462, .transfer),
-                    stop("16th & Mission", 400, 462, .transfer),
-                    stop("Potrero", 462, 462),
-                    stop("Chase Center", 525, 425, .transfer),
-                    stop("Mission Bay", 525, 398, .terminal),
+                    stop("Church & 14th", 310, 378, .local),
+                    stop("16th & Church", 345, Grid.sixteenth, .transfer),
+                    stop("16th & Mission", 400, Grid.sixteenth, .transfer),
+                    stop("Potrero", 462, Grid.sixteenth),
+                    stop("Chase Center", 525, 393, .transfer),
+                    stop("Mission Bay", 525, 368, .terminal),
                 ]
             )
         case "24":
             return Drawing(
                 vertices: points([
-                    (342, 205), (269, 205), (269, 535), (314, 580), (490, 580), (510, 560), (520, 560),
+                    (342, 205), (269, 205), (269, 535), (314, 580), (500, 580), (520, 560),
                 ]),
                 stops: [
                     stop("Jackson & Webster", 342, 205, .terminal),
@@ -142,13 +145,12 @@ struct Schematic {
             )
         case "F":
             return Drawing(
-                vertices: points([(370, 95), (475, 95), (515, 135)])
-                    + [c.market(id, crossingX: 515), c.market(id, at: 280)],
+                vertices: northWaterfront + [c.market(id, at: 280)],
                 stops: [
-                    stop("Fisherman’s Wharf", 370, 95, .terminal),
-                    stop("Pier 39", 428, 95),
-                    stop("Pier 27", 493, 113, .local),
-                    stop("Broadway", 515, 138, .local),
+                    stop("Fisherman’s Wharf", 370, 90, .terminal),
+                    stop("Pier 39", 428, 90),
+                    stop("Pier 27", 502, 111, .local),
+                    stop("Broadway", 521.7, 132.7, .local),
                     stop("Ferry Building", c.market(id, crossingX: 515), .local),
                 ] + c.marketStops(id, through: 356) + [stop("Castro", c.market(id, at: 280), .terminal)]
             )
@@ -158,7 +160,7 @@ struct Schematic {
                     (345, 580), (304, 621),
                 ]),
                 stops: c.marketStops(id, through: 356) + [
-                    stop("16th & Church", 345, 462, .transfer),
+                    stop("16th & Church", 345, Grid.sixteenth, .transfer),
                     stop("Dolores Park", 345, 494),
                     stop("Church & 24th", 345, 524),
                     stop("Church & 28th", 345, 553, .local),
@@ -171,21 +173,19 @@ struct Schematic {
             return westPortal(id, corridors: c)
         case "N":
             return Drawing(
-                vertices: points([
-                    (505, 351), (556, 300), (556, 220),
-                ]) + Array(Metro.nEast.curve.reversed()) + [Metro.embarcadero] + Metro.nWest.curve + points([
+                vertices: [point(505, 351)] + southWaterfront.dropFirst().reversed() + Array(Metro.nEast.curve.reversed()) + [Metro.embarcadero] + Metro.nWest.curve + points([
                     (296, 320), (188, 428), (48, 428),
                 ]),
                 stops: [
                     stop("4th & King", 505, 351, .terminal),
-                    stop("Oracle Park", 544, 312),
-                    stop("Brannan", 556, 280, .local),
-                    stop("Folsom", 556, 245, .local),
+                    stop("Oracle Park", 550, 306),
+                    stop("Brannan", 561, 279, .local),
+                    stop("Folsom", 561, 245, .local),
                 ] + c.marketStops(id, through: 405) + [
                     stop("Duboce", 310, 320, .transfer),
                     stop("Duboce Park", 284, 332, .local),
-                    stop("Cole Valley", 235, 381),
-                    stop("Inner Sunset", 196, 420),
+                    stop("Cole Valley", 247, 369),
+                    stop("Inner Sunset", 188, Grid.judah),
                     stop("Judah & 19th", Grid.nineteenthAve, 428),
                     stop("Sunset Blvd", Grid.sunset, 428),
                     stop("Judah & 43rd", 70, 428, .local),
@@ -207,8 +207,8 @@ struct Schematic {
                     stop("Evans", 532, 513),
                     stop("Marin", 545, 488, .local),
                     stop("Dogpatch", 545, 458),
-                    stop("Chase Center", 545, 425, .transfer),
-                    stop("Mission Rock", 545, 372, .local),
+                    stop("Chase Center", 545, 393, .transfer),
+                    stop("Mission Rock", 545, 364, .local),
                     stop("4th & King", 530.5, 325.5, .transfer),
                     stop("Yerba Buena", 490, 285),
                     stop("Powell", 470.6, 265.6, .transfer),
@@ -217,9 +217,12 @@ struct Schematic {
             )
         case "CT":
             return Drawing(
-                vertices: points([(440, 668), (440, 640), (505, 575), (505, 365)]),
+                vertices: points([(496, 940), (496, 914), (482, 900), (482, 732), (440, 690), (440, 640), (505, 575), (505, 365)]),
                 stops: [
-                    stop("Bayshore Caltrain", 440, 668, .terminal),
+                    stop("Millbrae", 496, 940, .terminal),
+                    stop("San Bruno", 482, 830, .station),
+                    stop("South San Francisco", 482, 764, .station),
+                    stop("Bayshore Caltrain", 440, 668, .transfer),
                     stop("22nd Street", 505, 520),
                     stop("4th & King", 505, 365, .terminal),
                 ]
@@ -228,6 +231,11 @@ struct Schematic {
             return nil
         }
     }
+
+    /// Rails beside the Embarcadero, in a few straight runs with gentle corners rather than every bend
+    /// of the shore: Fisherman's Wharf to the Ferry Building, then the Ferry Building to the ballpark.
+    static let northWaterfront = soften(points([(370, 90), (481, 90), (526, 135), (526, 152.9)]), radius: 24)
+    static let southWaterfront = soften(points([(540, 170), (561, 191), (561, 295)]), radius: 14)
 
     // The local and Rapid share one line. When both are selected, only the
     // local contributes ordinary stops; the Rapid adds its tail to Daly City.
@@ -249,7 +257,7 @@ struct Schematic {
         let end = rapid
             ? stop("Daly City", dalyCity, .terminal)
             : stop("Mission & San Jose", sanJose, .terminal)
-        let shared = [stop("16th & Mission", x, 462), stop("24th & Mission", x, 520)]
+        let shared = [stop("16th & Mission", x, Grid.sixteenth), stop("24th & Mission", x, 520)]
         if rapid && c.selected.contains("14") {
             return Drawing(vertices: vertices, stops: [start] + shared + [end])
         }
@@ -269,16 +277,16 @@ struct Schematic {
         // Ocean Avenue leaves Mission westward, ending beside the K at City College.
         let ocean = point(934 - Grid.ocean, Grid.ocean)
         return Drawing(
-            vertices: [point(x, 125), point(x, 934 - x), ocean, point(265, Grid.ocean)],
+            vertices: [point(x, 125), point(x, 934 - x), ocean, point(280, Grid.ocean)],
             stops: [
                 stop("Van Ness & North Point", x, 125, .terminal),
                 stop("Van Ness & Union", x, Grid.union, .local),
                 stop("Van Ness & Sutter", x, 242, .local),
                 stop("Van Ness", x, 316),
-                stop("16th & Mission", x, 462),
+                stop("16th & Mission", x, Grid.sixteenth),
                 stop("24th & Mission", x, 520),
                 stop("Ocean & Mission", ocean),
-                stop("City College", 265, Grid.ocean, .terminal),
+                stop("City College", 280, Grid.ocean, .terminal),
             ]
         )
     }
@@ -286,18 +294,18 @@ struct Schematic {
     private static func westPortal(_ id: String, corridors c: Corridors) -> Drawing {
         let vertices = [Metro.embarcadero, Metro.nWest.start, Metro.j.start]
         let stops = c.marketStops(id, through: 280) + [
-            stop("Forest Hill", 225, 485, .transfer),
+            stop("Forest Hill", 229, 481, .transfer),
             stop("West Portal", 190, 520, .transfer),
         ]
 
         if id == "L" {
             return Drawing(
-                vertices: vertices + Metro.l.curve + points([(66, 534), (50, 550), (50, 592)]),
+                vertices: vertices + Metro.l.curve + points([(66, 534), (50, 550), (50, Grid.silver)]),
                 stops: stops + [
                     stop("Taraval & 19th", Grid.nineteenthAve, 534),
                                         stop("Taraval & Sunset", Grid.sunset, 534),
                     stop("Taraval & 46th", 50, 560, .local),
-                    stop("SF Zoo", 50, 592, .terminal),
+                    stop("SF Zoo", 50, Grid.silver, .terminal),
                 ]
             )
         }
@@ -306,11 +314,11 @@ struct Schematic {
         let sharedStops = stops + [stop("St. Francis Circle", 158, 552, .transfer)]
         if id == "K" {
             return Drawing(
-                vertices: sharedVertices + Metro.k.curve + points([(172, 590), (255, 590), (265, 600), (265, 611), (275, 621), (304, 621)]),
+                vertices: sharedVertices + Metro.k.curve + points([(172, 590), (258, 590), (289, 621), (304, 621)]),
                 stops: sharedStops + [
                     stop("Ocean & Junipero Serra", 180, 590),
                     stop("Ocean & Miramar", 218, 590, .local),
-                    stop("City College", 265, 606),
+                    stop("City College", 280, Grid.ocean),
                     stop("Balboa Park", 304, 621, .terminal),
                 ]
             )
@@ -318,8 +326,8 @@ struct Schematic {
         return Drawing(
             vertices: sharedVertices + [Metro.k.start] + points([(120, 590), (120, 650), (138, 668), (257, 668), (304, 621)]),
             stops: sharedStops + [
-                stop("Stonestown", 120, 606),
-                stop("SF State", 120, 638),
+                stop("Stonestown", 120, Grid.silver),
+                stop("SF State", 120, Grid.holloway),
                 stop("Randolph & Arch", 153, 668, .local),
                 stop("Ocean View", 195, 668),
                 stop("Balboa Park", 304, 621, .terminal),
@@ -328,17 +336,24 @@ struct Schematic {
     }
 
     private static func bart(_ c: Corridors) -> Drawing {
-        // South of Bernal BART runs straight southwest, along x + y = 960.
-        Drawing(
-            vertices: points([(266, 694), (400, 560)])
-                + [c.market("BART", crossingX: 400), c.market("BART", at: 505)],
+        // South of Bernal BART runs straight southwest, along x + y = 960. It and Caltrain
+        // are the only lines drawn beyond the city.
+        let westOakland = point(672, c.market("BART", at: 507.5).y)
+        return Drawing(
+            vertices: points([(518, 940), (518, 860), (376, 860), (250, 734), (250, 710), (400, 560)])
+                + [c.market("BART", crossingX: 400), c.market("BART", at: 507.5), westOakland],
             stops: [
+                stop("Millbrae", 518, 940, .terminal),
+                stop("SFO", 518, 884, .transfer),
+                stop("San Bruno", 350, 834, .station),
+                stop("South San Francisco", 310, 794, .station),
+                stop("Colma", 270, 754, .station),
                 stop("Daly City", 266, 694, .terminal),
-                stop("Balboa Park", 330, 630, .transfer),
+                stop("Balboa Park", 321.5, 638.5, .transfer),
                 stop("Glen Park", 360, 600, .transfer),
                 stop("24th & Mission", 400, 520),
-                stop("16th & Mission", 400, 462, .transfer),
-            ] + c.marketStops("BART", through: 430).reversed()
+                stop("16th & Mission", 400, Grid.sixteenth, .transfer),
+            ] + c.marketStops("BART", through: 430).reversed() + [stop("West Oakland", westOakland, .terminal)]
         )
     }
 
@@ -383,8 +398,8 @@ struct Schematic {
 }
 
 private enum Metro {
-    static let embarcadero = point(505, 205)
-    static let nEast = Junction(from: embarcadero, via: point(523, 187), toward: point(556, 220))
+    static let embarcadero = point(507.5, 202.5)
+    static let nEast = Junction(from: embarcadero, via: point(540, 170), toward: point(552, 182))
     static let nWest = Junction(at: point(405, 305), via: point(390, 320), toward: point(296, 320))
     static let j = Junction(at: point(356, 354), via: point(345, 365), toward: point(345, 500))
     static let l = Junction(at: point(190, 520), via: point(176, 534), toward: point(66, 534))
@@ -427,6 +442,12 @@ private enum Metro {
 struct SharedCorridor {
     let points: [CGPoint]
     let routeIDs: [String]
+
+    /// Where each line leaves the Market Street Subway, from its downtown end.
+    static let start = Metro.embarcadero
+    static let departures: [(line: String, point: CGPoint)] = [
+        ("N", Metro.nWest.start), ("J", Metro.j.start), ("L", Metro.l.start), ("M", Metro.k.start),
+    ]
 
     /// Only sections with multiple selected routes need shared ink. Draw the
     /// returned branches in their route colors; other tracks use their full path.

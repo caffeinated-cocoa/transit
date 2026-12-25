@@ -15,7 +15,9 @@ struct Dashboard: View {
     @State private var usesCard: Bool?
     @ScaledMetric private var scaledRowHeight: CGFloat = 102
 
-    private let cardWidth: CGFloat = 320
+    @AppStorage(FocusTip.seenKey) private var seenTip = false
+
+    private let cardWidth: CGFloat = 272
     private var rowHeight: CGFloat { min(scaledRowHeight, 150) }
 
     init(model: TransitModel, locator: Locator) {
@@ -66,7 +68,15 @@ struct Dashboard: View {
                 .id(model.selection.sorted().joined(separator: ","))
                 .ignoresSafeArea()
             }
+            .overlay(alignment: .top) { StatusBarBlur(height: geometry.safeAreaInsets.top) }
             .overlay(alignment: .top) {
+                if showsTip {
+                    FocusTip { seenTip = true }
+                        .padding(.leading, card ? cardWidth + 16 : 16)
+                        .padding(.trailing, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 if let selectedLine, let line = model.tracks.first(where: { $0.line.id == selectedLine })?.line {
                     pill(line)
                         .padding(.leading, card ? cardWidth + 16 : 16)
@@ -74,6 +84,7 @@ struct Dashboard: View {
                         .padding(.top, 8)
                 }
             }
+            .animation(.snappy, value: showsTip)
             .overlay(alignment: .bottomTrailing) {
                 AbovePanel(state: panel, resting: card ? nil : rowHeight, limit: screen * 0.6) { locationButton }
                     .padding(.trailing, 16)
@@ -98,6 +109,7 @@ struct Dashboard: View {
             scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
         }
         .onChange(of: panel.presentingSheet) { updateLayout() }
+        .onChange(of: selectedLine) { if selectedLine != nil, !model.preview { seenTip = true } }
         .onChange(of: model.selection) {
             live.show(model.tracks)
             if let id = selectedLine { selectedLine = Self.trackID(id, model: model) }
@@ -115,6 +127,10 @@ struct Dashboard: View {
         .task(id: phase == .active ? services : []) {
             if phase == .active { await live.run(services) }
         }
+    }
+
+    private var showsTip: Bool {
+        selectedLine == nil && (model.preview ? ProcessInfo.processInfo.arguments.contains("-tip") : !seenTip)
     }
 
     private func updateLayout() {
@@ -154,7 +170,11 @@ struct Dashboard: View {
         )
         return homePanel
             .background {
+                // Glass over the map at half height. At full height, what a grouped table sits on.
                 if panel.expanded { Rectangle().fill(.regularMaterial).ignoresSafeArea() }
+                Color(.systemGroupedBackground).ignoresSafeArea()
+                    .opacity(panel.level == .large ? 1 : 0)
+                    .animation(.smooth(duration: 0.25), value: panel.level)
             }
             .presentationDetents([collapsed, .medium, .large], selection: detent)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -180,7 +200,7 @@ struct Dashboard: View {
         }
         .frame(width: cardWidth, height: panel.expanded ? max(rowHeight + 16, height - 16) : rowHeight + 16,
                alignment: .top)
-        .background { if panel.expanded { Rectangle().fill(.regularMaterial) } }
+        .background { if panel.expanded { Color(.systemGroupedBackground) } }
         .clipShape(shape)
         .glassEffect(.regular, in: shape)
         .simultaneousGesture(
@@ -266,5 +286,52 @@ private struct AbovePanel<Content: View>: View {
             .padding(.bottom, min(height, limit) + 12)
             .opacity(height > limit ? 0 : 1)
             .animation(.easeOut(duration: 0.15), value: height > limit)
+    }
+}
+
+/// Shown until a line is first picked, as nothing else says that one can be.
+struct FocusTip: View {
+    static let seenKey = "transit.focusTipSeen"
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "hand.tap.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Focus on a Line").font(.subheadline.weight(.semibold))
+                Text("Tap a line on the map or in Nearby to see when it’s coming.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Close", systemImage: "xmark", action: onClose)
+                .labelStyle(.iconOnly)
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .padding(4)
+                .contentShape(Rectangle())
+        }
+        .padding(14)
+        .frame(maxWidth: 420)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+}
+
+/// Keeps the time and battery legible over the map, and fades into it.
+struct StatusBarBlur: View {
+    let height: CGFloat
+
+    var body: some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .mask { LinearGradient(stops: [.init(color: .black, location: 0.45), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            .frame(height: height > 0 ? height + 14 : 0)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

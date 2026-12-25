@@ -55,7 +55,7 @@ extension Schematic {
                 Grid.along(505, y: Grid.balboa),
                 Grid.along(505, y: Grid.mcAllister),
                 Grid.along(Grid.marketBuses, y: Grid.mcAllister),
-                Grid.along(Grid.marketBuses, x: 442),
+                Grid.corner(Grid.marketBuses, Grid.fourthSt),
             ],
             stops: [
                 stop("Balboa & La Playa", Grid.fortySixth, Grid.balboa, .terminal),
@@ -65,7 +65,7 @@ extension Schematic {
                 stop("Turk & Masonic", Grid.masonic, Grid.mcAllister, .local),
                 stop("Divis & McAllister", Grid.divisadero, Grid.mcAllister, .transfer),
                 stop("Civic Center", Grid.along(Grid.marketBuses, y: Grid.mcAllister), .transfer),
-                stop("Powell", Grid.along(Grid.marketBuses, x: 442), .terminal),
+                stop("Powell", Grid.corner(Grid.marketBuses, Grid.fourthSt), .terminal),
             ]
         ),
     ]

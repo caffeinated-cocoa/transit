@@ -8,7 +8,7 @@ final class VehicleLayer: UIView {
     var scale: CGFloat = 1 {
         didSet {
             guard scale != oldValue else { return }
-            for view in views.values { view.unscale = 1 / scale }
+            for view in views.values { view.zoom = scale }
             dot.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
         }
     }
@@ -24,6 +24,8 @@ final class VehicleLayer: UIView {
     }
 
     private var views: [String: VehicleView] = [:]
+    func mapMoved() { dot.rest() }
+
     private let dot = LocationDot(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
 
     override init(frame: CGRect) {
@@ -47,7 +49,7 @@ final class VehicleLayer: UIView {
             }
             let shown = view ?? {
                 let new = VehicleView(look, line: marker.line)
-                new.unscale = 1 / scale
+                new.zoom = scale
                 insertSubview(new, belowSubview: dot)
                 views[marker.id] = new
                 new.center = marker.point
@@ -72,7 +74,7 @@ final class VehicleLayer: UIView {
         var taken = location.map { [CGRect(x: $0.x - reach, y: $0.y - reach, width: reach * 2, height: reach * 2)] } ?? []
         for marker in markers {
             guard let view = views[marker.id] else { continue }
-            view.caption = (marker.line.shortDestination(inbound: marker.inbound), marker.minutes.map { $0 < 1 ? "Now" : "\($0) min" })
+            view.caption = (marker.line.shortDestination(inbound: marker.inbound), marker.minutes.map { $0 < 1 ? "<1 min" : "\($0) min" })
             let half = 14 / scale
             let others = markers.filter { $0.id != marker.id }.map {
                 CGRect(x: $0.point.x - half, y: $0.point.y - half, width: half * 2, height: half * 2)
@@ -97,10 +99,24 @@ private final class VehicleView: UIView {
     let look: Look
     private let body = UIView()
     private let shape = CAShapeLayer()
+    private let pointer = CAShapeLayer()
     private let bubble = GlassBubble()
     private var side = Side.above
 
-    var unscale: CGFloat = 1 { didSet { transform = CGAffineTransform(scaleX: unscale, y: unscale) } }
+    /// Screen points per artwork unit. Keeps its size on screen, except that a small one shrinks to a plain
+    /// dot as the whole city comes into view.
+    var zoom: CGFloat = 1 {
+        didSet {
+            let size = look.large ? 1 : min(1, max(0.42, 0.42 + (zoom - 0.7) * 0.9))
+            transform = CGAffineTransform(scaleX: size / zoom, y: size / zoom)
+            let plain = size < 0.65
+            guard pointer.isHidden != plain else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pointer.isHidden = plain
+            CATransaction.commit()
+        }
+    }
     var heading: CGFloat = 0 {
         didSet {
             guard heading != oldValue else { return }
@@ -214,7 +230,6 @@ private final class VehicleView: UIView {
         arrow.move(to: CGPoint(x: 5.8, y: 0))
         for (x, y) in [(-4, 4.5), (-1.8, 0), (-4, -4.5)] { arrow.addLine(to: CGPoint(x: x, y: y)) }
         arrow.close()
-        let pointer = CAShapeLayer()
         pointer.path = arrow.cgPath
         pointer.fillColor = Self.ink(on: color).cgColor
         shape.addSublayer(pointer)
@@ -298,22 +313,61 @@ private final class GlassBubble: UIVisualEffectView {
     }
 }
 
+/// Breathes and sends out a ring now and then, like the one in Maps.
 private final class LocationDot: UIView {
+    private let ring = CALayer(), dot = CALayer()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        let halo = CALayer(), dot = CALayer()
-        halo.frame = bounds.insetBy(dx: -6, dy: -6)
-        halo.cornerRadius = halo.frame.width / 2
-        halo.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.18).cgColor
-        dot.frame = bounds.insetBy(dx: 3, dy: 3)
-        dot.cornerRadius = dot.frame.width / 2
-        dot.backgroundColor = UIColor.systemBlue.cgColor
+        let halo = CALayer()
+        for (layer, inset) in [(ring, -6.0), (halo, -6), (dot, 3)] {
+            layer.frame = bounds.insetBy(dx: inset, dy: inset)
+            layer.cornerRadius = layer.frame.width / 2
+            layer.backgroundColor = UIColor.systemBlue.cgColor
+            self.layer.addSublayer(layer)
+        }
+        ring.opacity = 0
+        halo.opacity = 0.18
         dot.borderColor = UIColor.white.cgColor
         dot.borderWidth = 2.5
-        layer.addSublayer(halo)
-        layer.addSublayer(dot)
+        NotificationCenter.default.addObserver(self, selector: #selector(beat), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(beat), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        beat()
+    }
+
+    /// Holds still while the map moves, which keeps scrolling smooth.
+    func rest() {
+        if ring.animationKeys() != nil {
+            ring.removeAllAnimations()
+            dot.removeAllAnimations()
+        }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(beat), object: nil)
+        perform(#selector(beat), with: nil, afterDelay: 0.5)
+    }
+
+    /// Animations end when the app leaves the screen, so they start over when it returns.
+    @objc private func beat() {
+        ring.removeAllAnimations()
+        dot.removeAllAnimations()
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        func animate(_ layer: CALayer, _ key: String, _ values: [Double], _ times: [NSNumber]) {
+            let animation = CAKeyframeAnimation(keyPath: key)
+            animation.values = values
+            animation.keyTimes = times
+            animation.duration = 2.8
+            animation.repeatCount = .infinity
+            animation.timingFunctions = values.dropFirst().map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
+            layer.add(animation, forKey: key)
+        }
+        animate(dot, "transform.scale", [1, 0.84, 1], [0, 0.5, 1])
+        animate(ring, "transform.scale", [0.5, 0.5, 2.1], [0, 0.45, 1])
+        animate(ring, "opacity", [0, 0.4, 0], [0, 0.5, 1])
+    }
 }

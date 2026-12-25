@@ -20,7 +20,7 @@ struct RouteChoice: Identifiable {
         return lines[0].id + "·R"
     }
     var title: String {
-        lines[0].mode == "bart" ? "Daly City ↔ Embarcadero" : lines[0].mode == "train" ? "San Francisco ↔ Peninsula"
+        lines[0].mode == "bart" ? "Peninsula ↔ East Bay" : lines[0].mode == "train" ? "San Francisco ↔ Peninsula"
             : lines[0].name + (lines.count == 2 ? " + Rapid" : "")
     }
 

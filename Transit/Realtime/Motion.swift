@@ -8,6 +8,10 @@ struct Motion {
     /// Station times stay useful longer than a single position does.
     private static let trainFreshness: TimeInterval = 420
     private static let trainSpeed = 15.0
+    /// How near a line stops for it to stand out: a third of a mile, and a little more to stop flicker.
+    static let nearby = 536.0, stillNearby = 640.0
+    /// Typical speeds including stops, in meters per second.
+    private static let paces = ["bus": 3.5, "metro": 6, "bart": 14, "train": 14]
     /// A vehicle counts as approaching until it is this far past the stop.
     private static let passedMargin = 15.0
     /// How much closer another vehicle must be to take over as the next one.
@@ -233,7 +237,7 @@ struct Motion {
             let direction = route.directions[match.direction]
             let prior = old.flatMap { $0.direction == match.direction ? $0 : nil }
             let motion = Self.forecast(observation, meters: match.meters,
-                                       direction: direction, previous: prior, speedLimit: route.speedLimit)
+                                       direction: direction, previous: prior, pace: Self.pace(of: route.line), speedLimit: route.speedLimit)
             let horizonEnd = observation.timestamp.addingTimeInterval(Self.freshness)
             let age0 = date.timeIntervalSince(observation.timestamp)
             let limit = motion.limit
@@ -317,9 +321,11 @@ struct Motion {
                     meters = max(floor, estimate)
                 }
             } else if let previous, let from = previous.meters {
-                // Heading past the edge of the map.
-                meters = from + date.timeIntervalSince(previous.call.departure) * Self.trainSpeed
-                guard meters <= end + 15 * Self.trainSpeed else { return nil }
+                // Feeds leave out where a train ends, which is the next station, or beyond the map.
+                let last = stops.first { $0.meters > from + 1 }?.meters ?? end
+                let travelled = from + date.timeIntervalSince(previous.call.departure) * Self.trainSpeed
+                guard travelled <= last + 15 * Self.trainSpeed else { return nil }
+                meters = min(last, travelled)
             } else {
                 return nil
             }
@@ -357,7 +363,7 @@ struct Motion {
         let near: Set<String>
     }
 
-    /// Only routes with a stop within about a 15-minute walk have a next vehicle.
+    /// Only routes with a stop within a short walk have a next vehicle.
     /// Lines in `keeping` stay near a little longer, so they don't flicker at the edge.
     func focus(lat: Double, lon: Double, keeping: Set<String> = []) -> Focus {
         var sharedStops: [String: Int] = [:]
@@ -365,7 +371,7 @@ struct Motion {
         var anywhere: [Focus.Passes] = []
         var near: Set<String> = []
         for route in routes {
-            let reach: Double = keeping.contains(route.line.id) ? 950 : 805 // half a mile, and a little more to stop flicker
+            let reach: Double = keeping.contains(route.line.id) ? Self.stillNearby : Self.nearby
             let point = route.region.point(lat: lat, lon: lon)
             var walkable = Focus.Passes(), all = Focus.Passes()
             for forward in [true, false] {
@@ -472,10 +478,10 @@ struct Motion {
         case .demo: nil
         }
         if let time { return Int(time.timeIntervalSince(date) / 60) }
-        // Typical speeds including stops, in meters per second.
-        let pace: Double = ["bus": 3.5, "metro": 6, "bart": 14, "train": 14][routes[vehicle.route].line.mode] ?? 3
-        return Int(max(0, pass.meters - vehicle.meters) / pace / 60)
+        return Int(max(0, pass.meters - vehicle.meters) / Self.pace(of: routes[vehicle.route].line) / 60)
     }
+
+    private static func pace(of line: Line) -> Double { paces[line.mode] ?? 3 }
 
     private enum Source { case demo(Int), train(Int), fix(Int) }
 
@@ -635,11 +641,14 @@ struct Motion {
     }
 
     /// Estimates travel from upcoming stop times, or from recent progress when
-    /// there are none. `limit` keeps a vehicle from passing the stop it is due at.
+    /// there are none. A vehicle that isn't laying over keeps up its line's usual pace, so that
+    /// it's seen to move. `limit` keeps it from passing the stop it is due at.
     private static func forecast(_ observation: VehicleObservation, meters: Double, direction: Direction,
-                                 previous: Fix?, speedLimit: Double) -> Forecast {
+                                 previous: Fix?, pace: Double, speedLimit: Double) -> Forecast {
         let end = max(meters, direction.alignment.range.upperBound)
         let ahead = direction.stops.filter { $0.meters > meters + 20 && $0.meters <= end + 1 }
+        // Waiting to leave its first stop.
+        let starting = meters < (direction.stops.first?.meters ?? 0) + 60
         let due = ahead.compactMap { stop -> (meters: Double, seconds: Double)? in
             guard let arrival = stop.stop.arrival(in: observation.predictions) else { return nil }
             let seconds = arrival.timeIntervalSince(observation.timestamp)
@@ -650,18 +659,22 @@ struct Motion {
             // The estimate brakes at the end of the horizon; allow for it when
             // the vehicle should reach the stop by then.
             let arriving = target.seconds <= predictionHorizon
-            let braking: TimeInterval = arriving ? 12 : 40
+            let braking: TimeInterval = 12
             let speed = (target.meters - meters) / (target.seconds - (arriving ? min(12, horizon) / 2 : 0))
             // Creeping means a layover, where standing still looks right.
-            return Forecast(meters: meters, speed: speed < 1 ? 0 : min(speed, speedLimit),
+            let waiting = speed < (starting ? 1 : 0.3)
+            return Forecast(meters: meters, speed: waiting ? 0 : min(max(speed, pace), speedLimit),
                             horizon: horizon, braking: braking, limit: target.meters)
         }
-        guard let previous else { return Forecast(meters: meters, speed: 0, horizon: coastHorizon, braking: 0, limit: end) }
-        let elapsed = observation.timestamp.timeIntervalSince(previous.timestamp)
-        guard (5...180).contains(elapsed) else { return Forecast(meters: meters, speed: 0, horizon: coastHorizon, braking: 0, limit: end) }
+        // Without times, it goes no farther than the next stop, or the one after when known to be moving.
+        let elapsed = previous.map { observation.timestamp.timeIntervalSince($0.timestamp) } ?? 0
+        guard let previous, (5...180).contains(elapsed) else {
+            return Forecast(meters: meters, speed: starting ? 0 : pace, horizon: coastHorizon, braking: 12, limit: ahead.first?.meters ?? end)
+        }
         let speed = min(speedLimit, max(0, (meters - previous.meters) / elapsed))
-        let limit = ahead.count > 1 ? ahead[1].meters : end
-        return Forecast(meters: meters, speed: speed < 1 ? 0 : speed, horizon: coastHorizon, braking: 40, limit: limit)
+        let moving = speed >= 1
+        return Forecast(meters: meters, speed: starting && !moving ? 0 : max(speed, pace), horizon: coastHorizon, braking: 12,
+                        limit: (moving && ahead.count > 1 ? ahead[1] : ahead.first)?.meters ?? end)
     }
 
     private static func alignment(path: MotionPath, startArtwork: Double, endArtwork: Double,
