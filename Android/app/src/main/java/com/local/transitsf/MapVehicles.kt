@@ -11,6 +11,7 @@ import kotlin.math.sin
 
 internal val metroIds = setOf("J", "K", "L", "M", "N")
 internal const val WALKING_METRES = 536.0
+internal fun demoArtworkSpeed(id: String) = 0.75f + abs(id.hashCode() % 11) * 0.04f
 
 internal data class Boarding(val direction: Direction, val stop: PathStop, val away: Double)
 internal data class NearbyRoute(val track: Track, val inbound: Boarding?, val outbound: Boarding?) {
@@ -164,7 +165,8 @@ internal class Fleet(
         for ((_, choice) in next.toSortedMap()) {
             val time = if (choice.score >= 1_000_000f || focus == null) null else {
                 choice.vehicle.arrival(choice.pass)?.takeIf { it >= now - 30_000L }?.let { ((it - now) / 60000L).toInt().coerceAtLeast(0) }
-                    ?: if (demo) (choice.score.coerceAtLeast(0f) / 11f).toInt() else null
+                    ?: if (demo) (choice.score.coerceAtLeast(0f) /
+                        (demoArtworkSpeed(choice.vehicle.track.id) * 60f)).toInt() else null
             }
             markers += marker(choice.vehicle, true, time)
         }
@@ -180,7 +182,7 @@ internal class Fleet(
         }.mapNotNull { vehicle ->
             val gap = (boarding.stop.artwork - vehicle.artwork) * if (boarding.direction.forward) 1f else -1f
             if (gap < -15f) null else Arrival(
-                now + (gap.coerceAtLeast(0f) / 11f * 60_000).toLong(),
+                now + (gap.coerceAtLeast(0f) / demoArtworkSpeed(route.track.id) * 1000).toLong(),
                 route.track.line.shortDestination(inbound),
             )
         }.sortedBy { it.time }.take(4).toList()
@@ -202,7 +204,7 @@ internal class Fleet(
         val slots = if (length > 300f) 4 else 3
         val stagger = (index * 0.618f) % 1f
         val elapsed = if (demoAnimated) (now - demoStarted) / 1000f else 0f
-        val leg = (length / (15 + abs(track.id.hashCode() % 11))).coerceAtLeast(28f)
+        val leg = length / demoArtworkSpeed(track.id)
         List(slots) { slot ->
             val phase = (0.34f + 2 * (slot + stagger) / slots + (elapsed / leg) % 2f) % 2f
             val forward = phase < 1f

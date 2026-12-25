@@ -17,7 +17,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.ln
@@ -35,6 +35,9 @@ internal class TransitMapView(context: Context) : View(context) {
     private val fling = OverScroller(context)
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private var snapshot: Bitmap? = null
+    private var outgoing: Bitmap? = null
+    private val outgoingPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var transitionStart = 0L
     private var art: MapArtwork? = null
     private var fleet = Fleet()
     private var rider = RiderContext(emptyList(), null)
@@ -136,8 +139,15 @@ internal class TransitMapView(context: Context) : View(context) {
         insets: MapInsets, glass: MapGlass?, move: CameraMove?, opening: Long,
         onSkipOpening: (() -> Unit)?, onPoint: ((Art) -> Unit)?, onSelect: (String?) -> Unit,
     ) {
-        val changed = art !== artwork
-        art = artwork
+        // Preserve the previous map while Compose prepares a new layout off-thread.
+        val next = artwork ?: art
+        val changed = art !== next
+        if (changed && presented && pointer < 0 && snapshot != null && openingDuration == 0L && !reduceMotion()) {
+            outgoing?.recycle()
+            outgoing = snapshot?.copy(Bitmap.Config.ARGB_8888, false)
+            transitionStart = SystemClock.uptimeMillis()
+        }
+        art = next
         this.fleet = fleet
         this.rider = rider
         this.location = location
@@ -209,6 +219,8 @@ internal class TransitMapView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         snapshot = null
+        outgoing?.recycle()
+        outgoing = null
         if (w == 0 || h == 0) return
         if (oldw <= 0 || oldh <= 0) {
             go(CITY, fitCity(), false)
@@ -221,6 +233,8 @@ internal class TransitMapView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         animation?.cancel()
         fling.forceFinished(true)
+        outgoing?.recycle()
+        outgoing = null
         super.onDetachedFromWindow()
     }
 
@@ -255,6 +269,17 @@ internal class TransitMapView(context: Context) : View(context) {
                 dirty = false
             }
             canvas.drawBitmap(image, 0f, 0f, null)
+        }
+        outgoing?.let { previous ->
+            val progress = ((SystemClock.uptimeMillis() - transitionStart) / 260f).coerceIn(0f, 1f)
+            if (progress >= 1f) {
+                previous.recycle()
+                outgoing = null
+            } else {
+                outgoingPaint.alpha = ((1f - progress) * 255).roundToInt()
+                canvas.drawBitmap(previous, 0f, 0f, outgoingPaint)
+                postInvalidateOnAnimation()
+            }
         }
         if (fraction >= 0.75f && onSkipOpening == null) {
             drawVehicles(canvas, artwork)
@@ -449,8 +474,8 @@ internal class TransitMapView(context: Context) : View(context) {
         val from = translation
         val current = scale
         animation = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 395L
-            interpolator = DecelerateInterpolator(1.6f)
+            duration = 580L
+            interpolator = PathInterpolator(0.22f, 0f, 0.18f, 1f)
             addUpdateListener {
                 val t = it.animatedValue as Float
                 scale = current + (target - current) * t

@@ -206,8 +206,10 @@ struct Motion {
             let count = route.artwork.length > 300 ? 4 : 3
             let stagger = (Double(index) * 0.618).truncatingRemainder(dividingBy: 1)
             let seed = route.line.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 997 }
-            let speed = 15 + Double(seed % 11)
-            let secondsPerLeg = max(28, route.artwork.length / speed)
+            // Demo vehicles should read as buses and trains, not race across the city.
+            // Only the simulation uses this rate; live feed motion is unchanged.
+            let speed = 0.75 + Double(seed % 11) * 0.04
+            let secondsPerLeg = route.artwork.length / speed
             for slot in 0..<count {
                 let phase = 2 * (Double(slot) + stagger) / Double(count)
                 demoVehicles.append(DemoVehicle(id: "demo:\(route.line.id):\(slot)", route: index,

@@ -74,4 +74,20 @@ class SchematicTest {
         assertTrue("An unavailable live feed has no invented times",
             Fleet(tracks, TransitState()).departures(route, true, 0L).isEmpty())
     }
+
+    @Test
+    fun demoVehiclesMoveAtRiderSpeedRatherThanCrossingTheMapInSeconds() {
+        val tracks = data.shown(setOf("22", "24", "J"))
+        val fleet = Fleet(tracks, demo = true, demoAnimated = true, demoStarted = 1_000L)
+        val rider = RiderContext(tracks, null)
+        val first = fleet.markers(rider, null, 2_000L).associateBy { it.id }
+        val second = fleet.markers(rider, null, 3_000L).associateBy { it.id }
+        assertEquals(first.keys, second.keys)
+        assertTrue(first.isNotEmpty())
+        for ((id, vehicle) in first) {
+            assertTrue("$id moved too far in one second",
+                vehicle.point.distance(second.getValue(id).point) <= 1.16f)
+        }
+        assertTrue(tracks.all { demoArtworkSpeed(it.id) in 0.75f..1.15f })
+    }
 }

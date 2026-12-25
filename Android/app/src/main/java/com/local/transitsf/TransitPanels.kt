@@ -151,7 +151,7 @@ internal fun LineChooser(
         val landscape = maxWidth > 600.dp && maxWidth > maxHeight * 1.3f
         val height by animateDpAsState(
             if (landscape) maxHeight - top - bottom - 10.dp else if (expanded) maxHeight - top - 9.dp else maxHeight * 0.52f,
-            animationSpec = tween(250), label = "Choose Lines height")
+            animationSpec = tween(420), label = "Choose Lines height")
         val camera = if (count == 0) null else CameraMove(count, CameraTarget.NETWORK)
         MapSurface(data, terrain, tracks, emptyList(), dark,
             insets = MapInsets(top.value, if (landscape) 0f else maxHeight.value * 0.52f, if (landscape) 316f else 0f),

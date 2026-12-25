@@ -329,7 +329,7 @@ private fun Dashboard(
         val expanded = if (landscape) maxHeight - top - bottom - 18.dp else maxHeight * 0.52f
         val full = maxHeight - top - 8.dp
         val sheetHeight by animateDpAsState(when (panel) { 0 -> resting; 1 -> expanded; else -> full },
-            animationSpec = tween(260), label = "Nearby height")
+            animationSpec = tween(420), label = "Nearby height")
         val reserved = if (landscape) 0.dp else if (panel == 0) resting else expanded
         val mapTop = top + if (focused != null) 48.dp else 3.dp
         MapSurface(data, terrain, tracks, places, dark, rider = rider, fleet = fleet, location = location, focused = focused,

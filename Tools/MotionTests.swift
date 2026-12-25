@@ -379,7 +379,11 @@ struct MotionTests {
         let repeatDemo = Motion(tracks: [track()]).markers(at: start, demo: true)
         precondition((3...6).contains(demo.count) && Set(demo.map(\.destination)).count == 2)
         precondition(demo.map(\.point) == repeatDemo.map(\.point))
-        precondition(demo.map(\.point) != motion.markers(at: start.addingTimeInterval(1), demo: true).map(\.point))
+        let later = motion.markers(at: start.addingTimeInterval(1), demo: true)
+        precondition(demo.map(\.point) != later.map(\.point))
+        precondition(zip(demo, later).allSatisfy { first, second in
+            hypot(first.point.x - second.point.x, first.point.y - second.point.y) <= 1.16
+        }, "Demo vehicles should not race across the schematic")
         precondition(motion.markers(at: start, demo: false).isEmpty)
         motion.update([fix("local"), fix("rapid", line: "14R")], at: start)
         let vehicles = motion.markers(at: start, demo: false)
