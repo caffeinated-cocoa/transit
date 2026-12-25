@@ -59,3 +59,9 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 - Neighborhoods, each with an emblem: CASTRO rainbow flag · SOMA leather pride flag · MISSION papel picado · TENDERLOIN transgender flag · CHINATOWN lantern · NORTH BEACH coffee · MARINA Palace of Fine Arts · PACIFIC HEIGHTS gem · JAPANTOWN Peace Pagoda · HAIGHT peace sign · RICHMOND onion dome · SUNSET fog · PRESIDIO tree · NOE VALLEY stroller · POTRERO HILL beer · DOGPATCH hammer · BAYVIEW theater masks · EXCELSIOR globe · PORTOLA flower · INGLESIDE sundial
 - Sights: City Hall · Golden Gate Park · de Young · Windmills · Gay Beach · Alcatraz · Treasure Island · Ferry Building · Oracle Park · Lands End · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Stern Grove · Fort Funston · Sutro Tower · Skatepark · SF Zoo · Lake Merced
 - Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · San Bruno Mountain · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford
+
+## Android wording
+
+- Onboarding privacy: Your location stays on your phone. / Addresses use your device’s address search. Your places are stored only on your phone.
+- Address lookup uses the device’s geocoder rather than Apple Maps.
+- Demo appears when launched in preview mode or built without a 511 key. No live requests are made.

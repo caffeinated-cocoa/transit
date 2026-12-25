@@ -18,3 +18,12 @@ xcuserdata/
 
 # Optional local credentials
 Config/Secrets.xcconfig
+
+# Android local configuration and build products
+Android/.gradle/
+Android/.kotlin/
+Android/local.properties
+Android/**/build/
+Android/captures/
+*.apk
+*.aab
