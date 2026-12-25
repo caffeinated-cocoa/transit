@@ -306,6 +306,7 @@ struct Drawing {
             // The wider bay is empty enough to name at any zoom.
             for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks {
                 var symbol = CGSize.zero
+                var mark: Plan.Mark?
                 if let icon = landmark.icon {
                     // Symbols differ in width, so the name keeps its distance from the actual shape.
                     symbol = context.resolve(symbolText(icon, size: 10 * unit, color: ink.geographic))
@@ -315,17 +316,20 @@ struct Drawing {
                                       width: symbol.width, height: symbol.height)
                     guard hasRoom(landmark.point), !terrain.intersects(area), !reserved.intersects(area) else { continue }
                     emblems.append(landmark.point)
-                    marks.append(.init(bounds: area.insetBy(dx: -2, dy: -2)) {
+                    mark = .init(bounds: area.insetBy(dx: -2, dy: -2)) {
                         drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.sight(icon), in: $0)
-                    })
+                    }
                     reserved.insert(area)
                 }
-                guard !named.contains(landmark.name.lowercased()) else { continue }
+                guard !named.contains(landmark.name.lowercased()) else {
+                    if let mark { marks.append(mark) }
+                    continue
+                }
                 captions.append(Caption(
                     text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
                     point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
                     alignments: landmark.icon == nil ? [.center, .south, .north] : [.south, .east, .west, .north],
-                    anchorSize: symbol
+                    anchorSize: symbol, symbol: mark
                 ))
             }
         }
@@ -339,6 +343,7 @@ struct Drawing {
         if focus == nil, detail == .close {
             layoutStreetNames(&marks, &leftover, terrain: terrain, visible: visible, unit: unit, in: context, ink: ink)
         }
+        marks += laid.placements.compactMap(\.symbol)
         marks += laid.placements.map { placement in
             .init(bounds: placement.rect, isName: true) { context in
                 var target = context
@@ -581,7 +586,7 @@ struct Drawing {
         func sight(_ icon: String?) -> Color {
             switch icon {
             case "airplane", "sailboat.fill", "surfboard.fill", "water.waves", "ferry.fill", "wind", "beach.umbrella.fill", "paperplane.fill": dark ? rgb(0x7DB4DE) : rgb(0x3D7FB0)
-            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "stairs", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "paintpalette.fill", "atom", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
             default: dark ? rgb(0x86BF8C) : rgb(0x4C8A52)
             }
         }
@@ -613,6 +618,8 @@ struct Drawing {
         /// Route badges may overlap a track rather than disappear.
         var required = false
         var faded = false
+        /// A symbol that only appears along with its name.
+        var symbol: Plan.Mark?
     }
 
     private struct Spot {
@@ -632,6 +639,7 @@ struct Drawing {
         let center: CGPoint
         let pill: Color?
         let faded: Bool
+        let symbol: Plan.Mark?
     }
 
     fileprivate struct Station {
@@ -1147,7 +1155,7 @@ struct Drawing {
                               !avoidingTracks || !terrain.intersects(rect.insetBy(dx: -0.6 * unit, dy: -0.35 * unit))
                         else { continue }
                         reserved.insert(rect.insetBy(dx: -2.35 * unit, dy: -1.2 * unit))
-                        placements.append(Placement(text: text, rect: rect, center: center, pill: caption.pill, faded: caption.faded))
+                        placements.append(Placement(text: text, rect: rect, center: center, pill: caption.pill, faded: caption.faded, symbol: caption.symbol))
                         return true
                     }
                 }

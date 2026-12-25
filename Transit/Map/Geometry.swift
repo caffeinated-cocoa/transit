@@ -322,12 +322,14 @@ extension Schematic {
 
     /// A few sights in each part of the city. One gives way where it would crowd a line or a stop.
     static let landmarks = [
+        MapLabel(name: "Golden Gate Park", point: point(84, 364)),
+        MapLabel(name: "de Young", point: point(182, 357), icon: "paintpalette.fill"),
         MapLabel(name: "Alcatraz", point: point(442, 54)),
         MapLabel(name: "Treasure Island", point: point(601, 144), icon: "sailboat.fill"),
         MapLabel(name: "Ferry Building", point: point(574, 184), icon: "ferry.fill"),
-        MapLabel(name: "Oracle Park", point: point(574, 330), icon: "baseball.fill"),
-        MapLabel(name: "Sutro Baths", point: point(58, 230), icon: "water.waves"),
-        MapLabel(name: "Conservatory\nof Flowers", point: point(184, 362), icon: "camera.macro"),
+        MapLabel(name: "Oracle Park", point: point(597, 332), icon: "baseball.fill"),
+        MapLabel(name: "Exploratorium", point: point(549, 124), icon: "atom"),
+        MapLabel(name: "Lands End", point: point(80, 222), icon: "water.waves"),
         MapLabel(name: "Twin\nPeaks", point: point(248, 506), icon: "mountain.2.fill"),
         // The east side.
         MapLabel(name: "Vermont St", point: point(478, 518),
@@ -340,7 +342,6 @@ extension Schematic {
         // The middle and the west.
         MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
         MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
-        MapLabel(name: "Windmills", point: point(52, 340), icon: "fan.fill"),
         MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),
         MapLabel(name: "Fort Funston", point: point(52, 718), icon: "paperplane.fill"),
     ]
