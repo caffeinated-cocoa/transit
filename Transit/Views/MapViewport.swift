@@ -5,7 +5,7 @@ import CoreLocation
 struct MapViewport: UIViewRepresentable {
     /// A request to move the map. Each new `id` is carried out once.
     struct Move: Equatable {
-        enum Target { case rider, line }
+        enum Target { case rider, line, network }
         var id = 0
         var target = Target.rider
     }
@@ -135,6 +135,9 @@ final class MapView: UIView, UIScrollViewDelegate {
             switch new.move.target {
             case .rider: centerOnRider(animated: true)
             case .line: frameLine()
+            case .network:
+                let network = network
+                go(to: CGPoint(x: network.midX, y: network.midY), scale: min(overviewScale, Self.riderScale), animated: true)
             }
         }
         updateLink()

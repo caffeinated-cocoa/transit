@@ -4,12 +4,13 @@ import MapKit
 struct PlaceEditor: View {
     @Binding var places: [Place]
     @Environment(\.dismiss) private var dismiss
+    @State private var sheet: PlaceSheet?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    PlaceRows(places: $places)
+                    PlaceRows(places: $places, sheet: $sheet)
                 } footer: {
                     Text(PlaceRows.privacy)
                 }
@@ -18,11 +19,54 @@ struct PlaceEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done", role: .confirm) { dismiss() }
+                }
+            }
+            .placeSheet($sheet, places: $places)
+        }
+    }
+}
+
+/// What a tap on a place's row opens.
+enum PlaceSheet: Identifiable {
+    /// The name is nil for a place that has yet to be named.
+    case find(name: String?, icon: String)
+    case edit(Place)
+
+    var id: String {
+        switch self {
+        case let .find(name, _): "find \(name ?? "")"
+        case let .edit(place): place.id.uuidString
+        }
+    }
+}
+
+extension View {
+    /// Goes on the list and never on its rows: every row would present a sheet of its own.
+    func placeSheet(_ sheet: Binding<PlaceSheet?>, places: Binding<[Place]>) -> some View {
+        self.sheet(item: sheet) { item in
+            NavigationStack {
+                switch item {
+                case let .find(name, icon):
+                    NewPlace(name: name, icon: icon) { place in
+                        if name == nil { places.wrappedValue.append(place) } else { places.wrappedValue.replaceByIcon([place]) }
+                    }
+                case let .edit(place):
+                    EditPlace(place: place) { changed in
+                        guard let index = places.wrappedValue.firstIndex(where: { $0.id == changed.id }) else { return }
+                        places.wrappedValue[index] = changed
+                    } onDelete: {
+                        places.wrappedValue.removeAll { $0.id == place.id }
+                    }
                 }
             }
         }
     }
+}
+
+private extension Place {
+    /// Home and Work keep their names and symbols.
+    var isUsual: Bool { ["house.fill", "briefcase.fill"].contains(icon) }
 }
 
 /// Home, Work and anywhere else, as rows of a list. Setup and Saved Places share them.
@@ -30,38 +74,14 @@ struct PlaceRows: View {
     static let privacy = "Addresses are found using Apple Maps. Your places are stored only on your iPhone."
 
     @Binding var places: [Place]
-
-    private enum Sheet: Identifiable {
-        case find(name: String?, icon: String)
-        case edit(Place)
-        var id: String {
-            switch self {
-            case let .find(name, _): "find \(name ?? "")"
-            case let .edit(place): place.id.uuidString
-            }
-        }
-    }
-    @State private var sheet: Sheet?
+    @Binding var sheet: PlaceSheet?
 
     var body: some View {
-        Group {
-            usual("Home", "house.fill")
-            usual("Work", "briefcase.fill")
-            ForEach(places.filter { !["house.fill", "briefcase.fill"].contains($0.icon) }, content: row)
-            Button { sheet = .find(name: nil, icon: "mappin") } label: { Label("Add Place", systemImage: "plus") }
-            ContactCardButton { found, _ in places.replaceByIcon(found) }
-        }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case let .find(name, icon):
-                PlaceFinder(name: name, icon: icon) { place in
-                    if name == nil { places.append(place) } else { places.replaceByIcon([place]) }
-                }
-            case let .edit(place):
-                NavigationStack { PlaceForm(place: place, onSave: update) { places.removeAll { $0.id == place.id } } }
-                    .presentationDetents([.medium, .large])
-            }
-        }
+        usual("Home", "house.fill")
+        usual("Work", "briefcase.fill")
+        ForEach(places.filter { !$0.isUsual }, content: row)
+        Button("Add Place", systemImage: "plus") { sheet = .find(name: nil, icon: "mappin") }
+        ContactCardButton { found, _ in places.replaceByIcon(found) }
     }
 
     @ViewBuilder private func usual(_ name: String, _ icon: String) -> some View {
@@ -76,9 +96,7 @@ struct PlaceRows: View {
 
     private func row(_ place: Place) -> some View {
         Button { sheet = .edit(place) } label: {
-            LabeledContent {
-                Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Added")
-            } label: { label(place.name, place.icon) }
+            LabeledContent { Text("Edit") } label: { label(place.name, place.icon) }
         }
         .swipeActions {
             Button("Delete", role: .destructive) { places.removeAll { $0.id == place.id } }
@@ -88,177 +106,244 @@ struct PlaceRows: View {
     private func label(_ name: String, _ icon: String) -> some View {
         Label { Text(name).foregroundStyle(Color.primary) } icon: { Image(systemName: icon) }
     }
-
-    private func update(_ place: Place) {
-        guard let index = places.firstIndex(where: { $0.id == place.id }) else { return }
-        places[index] = place
-    }
 }
 
-/// Finds an address. The keyboard offers the rider's own, as the field says what it's for.
-private struct PlaceFinder: View {
-    /// Nil for a place that has yet to be named.
+/// Finds somewhere new, then asks for a name unless it's Home or Work.
+private struct NewPlace: View {
     let name: String?
     let icon: String
     let onAdd: (Place) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var search = PlaceSearch()
-    @FocusState private var focused: Bool
     @State private var found: Place?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    TextField(name == nil ? "Place or Address" : "Address", text: $search.query)
-                        .textContentType(.fullStreetAddress)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($focused)
-                } footer: {
-                    if search.outsideSanFrancisco { Text("This place is outside San Francisco.") }
-                }
-                Section {
-                    ForEach(search.results, id: \.self) { result in
-                        Button { choose(result) } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(result.title).foregroundStyle(Color.primary)
-                                if !result.subtitle.isEmpty {
-                                    Text(result.subtitle).font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle(name ?? "Add Place")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-            .navigationDestination(item: $found) { place in
-                PlaceForm(place: place) { onAdd($0); dismiss() }
-            }
-            .onAppear { focused = true }
-        }
-    }
-
-    private func choose(_ result: MKLocalSearchCompletion) {
-        search.choose(result) { coordinate, title in
-            guard isInSanFrancisco(coordinate) else {
-                search.outsideSanFrancisco = true
-                return
-            }
+        PlaceFinder(prompt: name.map { "\($0) Address" } ?? "Place or Address") { title, coordinate in
             let place = Place(name: name ?? title, icon: icon, lat: coordinate.latitude, lon: coordinate.longitude)
             guard name != nil else { return found = place }
             onAdd(place)
             dismiss()
         }
+        .navigationTitle(name.map { "Add \($0)" } ?? "Add Place")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { dismiss() }
+            }
+        }
+        .navigationDestination(item: $found) { place in
+            NamePlace(place: place) { onAdd($0); dismiss() }
+        }
+    }
+}
+
+private struct NamePlace: View {
+    @State var place: Place
+    let onAdd: (Place) -> Void
+
+    var body: some View {
+        Form { PlaceFields(place: $place) }
+            .navigationTitle("Name and Icon")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add", role: .confirm) { onAdd(place.trimmed) }
+                        .disabled(place.trimmed.name.isEmpty)
+                }
+            }
+    }
+}
+
+private struct EditPlace: View {
+    @State var place: Place
+    let onSave: (Place) -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var finding = false
+
+    var body: some View {
+        Form {
+            if !place.isUsual { PlaceFields(place: $place) }
+            Section {
+                Button("Change Address") { finding = true }
+                Button("Delete \(place.isUsual ? place.name : "Place")", role: .destructive) { onDelete(); dismiss() }
+            }
+        }
+        .navigationTitle(place.isUsual ? place.name : "Edit Place")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", role: .confirm) { onSave(place.trimmed); dismiss() }
+                    .disabled(place.trimmed.name.isEmpty)
+            }
+        }
+        .navigationDestination(isPresented: $finding) {
+            PlaceFinder(prompt: "Address") { _, coordinate in
+                place.lat = coordinate.latitude
+                place.lon = coordinate.longitude
+                finding = false
+            }
+            .navigationTitle("Change Address")
+        }
+    }
+}
+
+private extension Place {
+    var trimmed: Place {
+        var copy = self
+        copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return copy
     }
 }
 
 /// A place's name and symbol.
-private struct PlaceForm: View {
-    @State var place: Place
-    let onSave: (Place) -> Void
-    var onDelete: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
+private struct PlaceFields: View {
+    @Binding var place: Place
 
     private static let icons = [
         ("mappin", "Pin"), ("heart.fill", "Heart"), ("star.fill", "Star"), ("fork.knife", "Food"), ("cup.and.saucer.fill", "Coffee"),
-        ("dumbbell.fill", "Gym"), ("graduationcap.fill", "School"), ("figure.2", "Friends"), ("house.fill", "Home"), ("briefcase.fill", "Work"),
+        ("dumbbell.fill", "Gym"), ("graduationcap.fill", "School"), ("figure.2", "Friends"), ("cart.fill", "Shopping"), ("cross.fill", "Health"),
     ]
-    private var name: String { place.name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Form {
+        Section("Name") {
             TextField("Name", text: $place.name)
-            Section("Icon") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
-                    ForEach(Self.icons, id: \.0) { symbol, title in
-                        let selected = place.icon == symbol
-                        Button { place.icon = symbol } label: {
-                            Image(systemName: symbol)
-                                .font(.title3)
-                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                                .frame(width: 44, height: 44)
-                                .background(selected ? Color.accentColor.opacity(0.12) : Color.clear, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(title)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            if let onDelete {
-                Button("Delete Place", role: .destructive) { onDelete(); dismiss() }
-            }
         }
-        .navigationTitle(onDelete == nil ? "Name" : "Edit Place")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if onDelete != nil {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    place.name = name
-                    onSave(place)
-                    dismiss()
+        Section("Icon") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
+                ForEach(Self.icons, id: \.0) { symbol, title in
+                    let selected = place.icon == symbol
+                    Button { place.icon = symbol } label: {
+                        Image(systemName: symbol)
+                            .font(.title3)
+                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                            .frame(width: 44, height: 44)
+                            .background(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .disabled(name.isEmpty)
             }
+            .padding(.vertical, 4)
         }
     }
 }
 
-@MainActor
-private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency MKLocalSearchCompleterDelegate {
-    @Published var query = "" {
-        didSet { completer.queryFragment = query }
+/// The system's search field over a list of matches in San Francisco.
+private struct PlaceFinder: View {
+    var prompt = "Place or Address"
+    let onChoose: (String, CLLocationCoordinate2D) -> Void
+
+    @State private var search = PlaceSearch()
+    @State private var searching = true
+
+    var body: some View {
+        List(search.results, id: \.self) { result in
+            Button { choose(result) } label: {
+                VStack(alignment: .leading) {
+                    Text(result.title)
+                    if !result.subtitle.isEmpty {
+                        Text(result.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(Color.primary)
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            switch search.state {
+            case .idle, .searching, .found: EmptyView()
+            case .empty: ContentUnavailableView.search(text: search.query)
+            case .failed:
+                ContentUnavailableView("Search Not Available", systemImage: "wifi.slash",
+                                       description: Text("Check your internet connection and try again."))
+            }
+        }
+        .searchable(text: $search.query, isPresented: $searching,
+                    placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .textContentType(.fullStreetAddress)
+        .autocorrectionDisabled()
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(search.problem ?? "", isPresented: Binding { search.problem != nil } set: { if !$0 { search.problem = nil } }) {
+            Button("OK") {}
+        }
     }
-    @Published private(set) var results: [MKLocalSearchCompletion] = []
-    @Published private(set) var isSearching = false
-    @Published var outsideSanFrancisco = false
+
+    private func choose(_ result: MKLocalSearchCompletion) {
+        Task {
+            guard let coordinate = await search.coordinate(of: result) else { return }
+            onChoose(result.title, coordinate)
+        }
+    }
+}
+
+@MainActor @Observable
+private final class PlaceSearch: NSObject, @preconcurrency MKLocalSearchCompleterDelegate {
+    enum State { case idle, searching, found, empty, failed }
+
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                completer.cancel()
+                results = []
+                state = .idle
+            } else {
+                // Earlier matches stay until the next ones arrive.
+                if results.isEmpty, state != .empty { state = .searching }
+                completer.queryFragment = query
+            }
+        }
+    }
+    private(set) var results: [MKLocalSearchCompletion] = []
+    private(set) var state = State.idle
+    var problem: String?
 
     private let completer = MKLocalSearchCompleter()
 
     override init() {
         super.init()
-        let region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 37.7749, longitude: -122.4194),
-            span: MKCoordinateSpan(latitudeDelta: 0.35, longitudeDelta: 0.35)
+        completer.region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 37.7649, longitude: -122.4394),
+            span: MKCoordinateSpan(latitudeDelta: 0.13, longitudeDelta: 0.17)
         )
-        completer.region = region
+        completer.regionPriority = .required
         completer.resultTypes = [.address, .pointOfInterest]
         completer.delegate = self
     }
 
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        guard state != .idle else { return }
         results = completer.results
-        isSearching = false
+        state = results.isEmpty ? .empty : .found
     }
 
     func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        guard state != .idle else { return }
         results = []
-        isSearching = false
+        // Finding nothing also arrives as an error.
+        state = (error as? MKError)?.code == .placemarkNotFound ? .empty : .failed
     }
 
-    func choose(_ completion: MKLocalSearchCompletion, onSelect: @escaping (CLLocationCoordinate2D, String) -> Void) {
-        outsideSanFrancisco = false
+    /// Where a match is, or nil with the problem to show.
+    func coordinate(of completion: MKLocalSearchCompletion) async -> CLLocationCoordinate2D? {
         let request = MKLocalSearch.Request(completion: completion)
         request.region = completer.region
-        isSearching = true
-        MKLocalSearch(request: request).start { [weak self] response, _ in
-            Task { @MainActor in
-                self?.isSearching = false
-                guard let item = response?.mapItems.first else { return }
-                onSelect(item.location.coordinate, completion.title)
-            }
+        guard let item = try? await MKLocalSearch(request: request).start().mapItems.first else {
+            problem = "This Place Couldn’t Be Found"
+            return nil
         }
+        guard isInSanFrancisco(item.location.coordinate) else {
+            problem = "This Place Is Outside San Francisco"
+            return nil
+        }
+        return item.location.coordinate
     }
 }

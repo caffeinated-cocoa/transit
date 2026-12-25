@@ -304,7 +304,8 @@ struct Drawing {
 
         if focus == nil {
             // The wider bay is empty enough to name at any zoom.
-            for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks {
+            var shown: Set<String> = []
+            for landmark in (detail == .overview ? [] : Schematic.landmarks) + Schematic.regionalLandmarks where !shown.contains(landmark.name) {
                 var symbol = CGSize.zero
                 var mark: Plan.Mark?
                 if let icon = landmark.icon {
@@ -312,12 +313,22 @@ struct Drawing {
                     symbol = context.resolve(symbolText(icon, size: 10 * unit, color: ink.geographic))
                         .measure(in: CGSize(width: 100, height: 100))
                     symbol.height = 10 * unit
+                    if Emblem.sights[landmark.name] != nil { symbol = CGSize(width: 14 * unit, height: 14 * unit) }
                     let area = CGRect(x: landmark.point.x - symbol.width / 2, y: landmark.point.y - symbol.height / 2,
                                       width: symbol.width, height: symbol.height)
-                    guard hasRoom(landmark.point), !terrain.intersects(area), !reserved.intersects(area) else { continue }
+                    let emblem = Emblem.sights[landmark.name]
+                    guard emblem != nil || hasRoom(landmark.point), !terrain.intersects(area), !reserved.intersects(area) else { continue }
                     emblems.append(landmark.point)
+                    shown.insert(landmark.name)
                     mark = .init(bounds: area.insetBy(dx: -2, dy: -2)) {
+                        if let emblem { return emblem.draw(at: landmark.point, unit: unit, edge: ink.geographic, in: $0) }
                         drawSymbol(icon, at: landmark.point, size: 10 * unit, color: ink.sight(icon), in: $0)
+                        // The pink triangle that goes up on the hill every June.
+                        if landmark.name == "Twin\nPeaks" {
+                            let x = landmark.point.x - 1.6 * unit, y = landmark.point.y + 1.2 * unit
+                            $0.fill(path([point(x - 2.4 * unit, y - 2 * unit), point(x + 2.4 * unit, y - 2 * unit), point(x, y + 2.2 * unit)], closed: true),
+                                    with: .color(rgb(0xFF6FB5)))
+                        }
                     }
                     reserved.insert(area)
                 }
@@ -328,7 +339,7 @@ struct Drawing {
                 captions.append(Caption(
                     text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
                     point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
-                    alignments: landmark.icon == nil ? [.center, .south, .north] : [.south, .east, .west, .north],
+                    alignments: landmark.icon == nil ? [.center, .south, .north] : landmark.beside ? [.east] : [.south, .east, .west, .north],
                     anchorSize: symbol, symbol: mark
                 ))
             }
@@ -586,7 +597,8 @@ struct Drawing {
         func sight(_ icon: String?) -> Color {
             switch icon {
             case "airplane", "sailboat.fill", "surfboard.fill", "water.waves", "ferry.fill", "wind", "beach.umbrella.fill", "paperplane.fill": dark ? rgb(0x7DB4DE) : rgb(0x3D7FB0)
-            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "paintpalette.fill", "atom", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            case "building.columns.fill", "binoculars.fill", "graduationcap.fill", "hammer.fill", "baseball.fill", "ticket.fill", "paintpalette.fill", "atom", "fan.fill", "point.bottomleft.forward.to.point.topright.scurvepath.fill": dark ? rgb(0xC9A98B) : rgb(0x94704F)
+            case "sun.max.fill": rgb(0xDB9A35)
             default: dark ? rgb(0x86BF8C) : rgb(0x4C8A52)
             }
         }
@@ -1198,4 +1210,85 @@ struct Drawing {
 extension Path {
     /// Whether any of it, with room for its outline, may show in `area`.
     func touches(_ area: CGRect) -> Bool { boundingRect.insetBy(dx: -6, dy: -6).intersects(area) }
+}
+
+// MARK: - Assembly
+
+/// The map putting itself together, for the first launch.
+extension Drawing {
+    /// Seconds until everything is in place.
+    static let assemblyTime = 3.7
+
+    /// The shores near the city as open strokes, without the far edges that only close their shapes.
+    private static let outlines: [Path] = {
+        let near = CGRect(x: -200, y: -300, width: 1_200, height: 1_400)
+        return ([Schematic.coast, Schematic.marin, Schematic.eastBay] + Schematic.islands).flatMap { shore in
+            shore.split { !near.contains($0) }.filter { $0.count > 1 }.map { path(Array($0)) }
+        }
+    }()
+
+    /// Draws the city as it stands `time` seconds in: shoreline, color, streets, then its neighborhoods and sights.
+    /// Lines stay out of it, since those are the rider's to choose.
+    static func assemble(_ context: inout GraphicsContext, plan: Plan, time: Double) {
+        /// How far along a step is, easing in and out.
+        func progress(_ start: Double, _ length: Double) -> Double {
+            let t = min(1, max(0, (time - start) / length))
+            return t * t * (3 - 2 * t)
+        }
+        /// Grows from nothing around a point, a little past full size and back.
+        func pop(_ center: CGPoint, at start: Double, _ draw: (GraphicsContext) -> Void) {
+            let t = min(1, max(0, (time - start) / 0.4))
+            guard t > 0 else { return }
+            guard t < 1 else { return draw(context) }
+            let size = 1 + 2.7 * pow(t - 1, 3) + 1.7 * pow(t - 1, 2)
+            var layer = context
+            layer.opacity = min(1, t * 2.5)
+            layer.translateBy(x: center.x, y: center.y)
+            layer.scaleBy(x: max(0.01, size), y: max(0.01, size))
+            layer.translateBy(x: -center.x, y: -center.y)
+            draw(layer)
+        }
+
+        let ink = Ink(dark: plan.style.dark), visible = visibleRect(context)
+        // Placed on the first frame, while there is nothing to see yet.
+        let marks = plan.marks.withLock { marks in
+            if let marks { return marks }
+            let new = layoutMarks(plan, in: context)
+            marks = new
+            return new
+        }
+        context.fill(Path(visible), with: .color(ink.land))
+
+        let color = progress(1.1, 0.8)
+        if color > 0 {
+            var layer = context
+            layer.opacity = color
+            layer.drawLayer {
+                drawTerrain(&$0, visible: visible, ink: ink)
+                drawBridges(&$0, ink: ink)
+            }
+        }
+        if color < 1 {
+            let trace = progress(0, 1.4)
+            for outline in outlines {
+                context.stroke(outline.trimmedPath(from: 0, to: trace), with: .color(ink.geographic.opacity(1 - color)),
+                               style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            }
+        }
+        let streets = progress(1.5, 0.9)
+        if streets > 0 {
+            for street in Schematic.streets where street.major {
+                context.stroke(path(street.points).trimmedPath(from: 0, to: streets), with: .color(ink.street),
+                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+        }
+
+        // The rest ripples out from the middle of the city.
+        let middle = point(380, 360)
+        func ripple(_ spot: CGPoint) -> Double { min(1, distance(spot, middle) / 420) }
+        for mark in marks where mark.bounds.intersects(visible) {
+            let center = point(mark.bounds.midX, mark.bounds.midY)
+            pop(center, at: 2.1 + ripple(center) * 1.1 + (mark.isName ? 0.12 : 0)) { mark.draw($0) }
+        }
+    }
 }

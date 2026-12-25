@@ -4,22 +4,20 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 
 ## First launch and lines
 
+- Choose Lines / Choose the lines you ride most frequently to see them on your personalized transit map. / Search Lines · Next
 - See What’s Nearby / Transit SF uses your location to show nearby stops and the next buses and trains. / Your location stays on your iPhone. / Continue
 - iOS permission: Your location is used to show nearby stops and the next buses and trains.
-- Add Your Places / Keep home, work, and the places you visit regularly on your map. / Addresses are found using Apple Maps. Your places are stored only on your iPhone. / Continue · Set Up Later
+- Add Places / See home, work, and the places you visit most on your map. / Addresses are found using Apple Maps. Your places are stored only on your iPhone. / Continue · Set Up Later
 - Home · Work · Add · Add Place · Add from Contacts…
 - Finding Addresses… / [Home / Work / Home and Work] added.
 - This contact doesn’t have a home or work address.
 - The [Home / Work] address couldn’t be found.
 - [Home / Work] wasn’t added because it’s outside San Francisco.
-- Lines · Save · Cancel · Search Lines
-- Choose Your Lines / Select the lines you ride most. / [count] Selected
-- Saved Places · Use Suggested Lines
+- Choose Lines / Your Lines / Search Lines · Cancel · Save
 - Muni Metro · BART · Caltrain · Streetcar · Cable Car · Bus
 - [line name] + Rapid
-- Daly City ↔ Embarcadero
+- Daly City ↔ Embarcadero · San Francisco ↔ Peninsula
 - Legal Notices · Done / Legal notices aren’t available.
-- Places are stored only on your iPhone.
 
 ## Map
 
@@ -37,10 +35,13 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 ## Places
 
 - Saved Places · Done, with the same rows and privacy text as setup
-- Home / Work / Add Place · Address / Place or Address · Cancel
-- This place is outside San Francisco.
-- Name · Edit Place · Icon · Save · Cancel · Delete · Delete Place
-- Spoken: Pin · Heart · Star · Food · Coffee · Gym · School · Friends · Home · Work · Added
+- Add Home · Add Work · Add Place · Change Address / Home Address · Work Address · Place or Address · Address · Cancel
+- No Results (the system’s own) · Search Not Available / Check your internet connection and try again.
+- This Place Is Outside San Francisco · This Place Couldn’t Be Found · OK
+- Name and Icon · Edit Place · Name · Icon · Add · Save · Cancel · Edit · Delete · Delete Home · Delete Work · Delete Place
+- Spoken: Pin · Heart · Star · Food · Coffee · Gym · School · Friends · Shopping · Health
+
+- Development builds only: Erase All Settings / Erase All Settings? / This deletes your lines and places, and starts setup again.
 
 ## Location and departures
 
@@ -55,5 +56,5 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 ## Map names
 
 - Neighborhoods, each with an emblem: CASTRO rainbow flag · SOMA leather pride flag · MISSION papel picado · TENDERLOIN transgender flag · CHINATOWN lantern · NORTH BEACH coffee · NOB HILL top hat · MARINA Palace of Fine Arts · PACIFIC HEIGHTS gem · JAPANTOWN Peace Pagoda · HAIGHT peace sign · RICHMOND onion dome · SUNSET fog · PRESIDIO tree · NOE VALLEY stroller · POTRERO HILL beer · DOGPATCH hammer · BAYVIEW theater masks · EXCELSIOR globe
-- Sights: Golden Gate Park · de Young · Alcatraz · Treasure Island · Ferry Building · Oracle Park · Exploratorium · Lands End · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Stern Grove · Fort Funston
+- Sights: City Hall · Golden Gate Park · de Young · Windmills · Gay Beach · Alcatraz · Treasure Island · Ferry Building · Oracle Park · Exploratorium · Lands End · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Stern Grove · Fort Funston
 - Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford

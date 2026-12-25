@@ -71,6 +71,7 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func clear() {
+        guard enabled else { return }
         manager.stopUpdatingLocation()
         UserDefaults.standard.removeObject(forKey: Self.optInKey)
         requested = false

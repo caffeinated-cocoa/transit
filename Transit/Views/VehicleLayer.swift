@@ -67,11 +67,17 @@ final class VehicleLayer: UIView {
     private func label(_ markers: [Marker], names: [CGRect], visible: CGRect) {
         let labelled = Set(markers.map(\.id))
         for (id, view) in views where !labelled.contains(id) { view.caption = nil }
-        var taken = names
+        // The rider's dot is drawn on top, so it counts as a bubble.
+        let reach = 13 / scale
+        var taken = location.map { [CGRect(x: $0.x - reach, y: $0.y - reach, width: reach * 2, height: reach * 2)] } ?? []
         for marker in markers {
             guard let view = views[marker.id] else { continue }
             view.caption = (marker.line.shortDestination(inbound: marker.inbound), marker.minutes.map { $0 < 1 ? "Now" : "\($0) min" })
-            view.avoid(taken, within: visible, at: marker.point, scale: scale)
+            let half = 14 / scale
+            let others = markers.filter { $0.id != marker.id }.map {
+                CGRect(x: $0.point.x - half, y: $0.point.y - half, width: half * 2, height: half * 2)
+            }
+            view.avoid(names + others, bubbles: taken, within: visible, at: marker.point, scale: scale)
             taken.append(view.bubbleArea(at: marker.point, scale: scale))
         }
     }
@@ -85,12 +91,13 @@ private final class VehicleView: UIView {
         let dark: Bool
     }
 
-    private enum Side: CaseIterable { case above, below, right, left }
+    /// The farther ones are for a crowd. Bubbles never overlap.
+    private enum Side: CaseIterable { case above, below, right, left, farAbove, farBelow }
 
     let look: Look
     private let body = UIView()
     private let shape = CAShapeLayer()
-    private let bubble = PaddedLabel()
+    private let bubble = GlassBubble()
     private var side = Side.above
 
     var unscale: CGFloat = 1 { didSet { transform = CGAffineTransform(scaleX: unscale, y: unscale) } }
@@ -108,16 +115,12 @@ private final class VehicleView: UIView {
         didSet {
             guard caption?.way != oldValue?.way || caption?.time != oldValue?.time else { return }
             if let caption {
-                let text = NSMutableAttributedString(string: caption.way, attributes: [
-                    .font: UIFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: UIColor.secondaryLabel,
-                ])
-                if let time = caption.time { text.append(NSAttributedString(string: "  " + time)) }
-                bubble.attributedText = text
+                bubble.show(caption.way, caption.time)
                 layoutBubble()
             }
             let show = caption != nil
             UIView.animate(springDuration: 0.35, bounce: show ? 0.3 : 0) {
-                self.bubble.alpha = show ? 1 : 0
+                self.bubble.isShown = show
                 self.bubble.transform = show ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
             }
         }
@@ -155,15 +158,8 @@ private final class VehicleView: UIView {
         symbol.center = .zero
         body.addSubview(symbol)
 
-        bubble.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        bubble.textColor = look.dark ? .white : UIColor(red: 0.09, green: 0.14, blue: 0.17, alpha: 1)
-        bubble.backgroundColor = look.dark ? UIColor(red: 0.15, green: 0.2, blue: 0.22, alpha: 1) : .white
-        bubble.layer.cornerRadius = 11
-        bubble.layer.cornerCurve = .continuous
-        bubble.clipsToBounds = true
-        bubble.layer.borderWidth = 1.5
-        bubble.layer.borderColor = color.cgColor
-        bubble.alpha = 0
+        bubble.color = color
+        bubble.overrideUserInterfaceStyle = look.dark ? .dark : .light
         bubble.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
         addSubview(bubble)
     }
@@ -171,15 +167,17 @@ private final class VehicleView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func layoutBubble() {
-        bubble.bounds.size = CGSize(width: bubble.intrinsicContentSize.width, height: 22)
+        bubble.bounds.size = bubble.fittingSize
         bubble.center = center(on: side)
     }
 
     private func center(on side: Side) -> CGPoint {
         let across = bubble.bounds.width / 2 + 18
         return switch side {
-        case .above: CGPoint(x: 0, y: -29)
-        case .below: CGPoint(x: 0, y: 29)
+        case .above: CGPoint(x: 0, y: -32)
+        case .below: CGPoint(x: 0, y: 32)
+        case .farAbove: CGPoint(x: 0, y: -64)
+        case .farBelow: CGPoint(x: 0, y: 64)
         case .right: CGPoint(x: across, y: 0)
         case .left: CGPoint(x: -across, y: 0)
         }
@@ -194,11 +192,12 @@ private final class VehicleView: UIView {
                       width: size.width / scale, height: size.height / scale)
     }
 
-    /// Moves the bubble to a side that is on screen and covers no name, staying put while it can.
-    func avoid(_ names: [CGRect], within visible: CGRect, at point: CGPoint, scale: CGFloat) {
+    /// Moves the bubble to a side that is on screen and covers no other bubble, name or the rider, staying put while it can.
+    func avoid(_ names: [CGRect], bubbles: [CGRect], within visible: CGRect, at point: CGPoint, scale: CGFloat) {
         func cost(_ side: Side) -> Int {
             let area = area(on: side, at: point, scale: scale)
-            return (visible.contains(area) ? 0 : 2) + (names.contains { $0.intersects(area) } ? 1 : 0)
+            // Far from its vehicle is worth it only to clear another bubble.
+            return (side == .farAbove || side == .farBelow ? 3 : 0) + (bubbles.contains { $0.intersects(area) } ? 4 : 0) + (visible.contains(area) ? 0 : 2) + (names.contains { $0.intersects(area) } ? 1 : 0)
         }
         let current = cost(side)
         guard current > 0, let clear = Side.allCases.min(by: { cost($0) < cost($1) }), cost(clear) < current else { return }
@@ -233,7 +232,7 @@ private final class VehicleView: UIView {
     func leave() {
         UIView.animate(withDuration: 0.25) {
             self.body.alpha = 0
-            self.bubble.alpha = 0
+            self.bubble.isShown = false
         } completion: { _ in self.removeFromSuperview() }
     }
 
@@ -253,12 +252,50 @@ private final class VehicleView: UIView {
     }
 }
 
-private final class PaddedLabel: UILabel {
-    override var intrinsicContentSize: CGSize {
-        let size = super.intrinsicContentSize
-        return CGSize(width: ceil(size.width) + 14, height: size.height)
+/// Glass in the line's color. Glass can't fade by alpha, so it comes and goes by its effect.
+private final class GlassBubble: UIVisualEffectView {
+    var color = UIColor.clear
+    var isShown = false {
+        didSet {
+            guard isShown != oldValue else { return }
+            let glass = UIGlassEffect(style: .regular)
+            // Light enough to see the map through.
+            glass.tintColor = color.withAlphaComponent(0.5)
+            effect = isShown ? glass : nil
+            label.alpha = isShown ? 1 : 0
+        }
     }
-    override func drawText(in rect: CGRect) { super.drawText(in: rect.insetBy(dx: 7, dy: 0)) }
+
+    private let label = UILabel()
+
+    init() {
+        super.init(effect: nil)
+        cornerConfiguration = .capsule()
+        label.alpha = 0
+        label.textAlignment = .center
+        contentView.addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ way: String, _ time: String?) {
+        let text = NSMutableAttributedString(string: way, attributes: [
+            .font: UIFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: UIColor.label.withAlphaComponent(0.8),
+        ])
+        if let time {
+            text.append(NSAttributedString(string: "  " + time, attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold), .foregroundColor: UIColor.label,
+            ]))
+        }
+        label.attributedText = text
+    }
+
+    var fittingSize: CGSize { CGSize(width: ceil(label.intrinsicContentSize.width) + 22, height: 28) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = contentView.bounds
+    }
 }
 
 private final class LocationDot: UIView {

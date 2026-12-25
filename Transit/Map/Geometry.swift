@@ -322,12 +322,16 @@ extension Schematic {
 
     /// A few sights in each part of the city. One gives way where it would crowd a line or a stop.
     static let landmarks = [
-        MapLabel(name: "Golden Gate Park", point: point(84, 364)),
+        // Across Van Ness when a line takes its spot.
+        MapLabel(name: "City Hall", point: point(396, 288), icon: "building.columns.fill"),
+        MapLabel(name: "City Hall", point: point(357, 281), icon: "building.columns.fill"),
+        MapLabel(name: "Golden Gate Park", point: point(80, 352)),
+        MapLabel(name: "Windmills", point: point(47, 373), icon: "fan.fill", beside: true),
         MapLabel(name: "de Young", point: point(182, 357), icon: "paintpalette.fill"),
         MapLabel(name: "Alcatraz", point: point(442, 54)),
         MapLabel(name: "Treasure Island", point: point(601, 144), icon: "sailboat.fill"),
         MapLabel(name: "Ferry Building", point: point(574, 184), icon: "ferry.fill"),
-        MapLabel(name: "Oracle Park", point: point(597, 332), icon: "baseball.fill"),
+        MapLabel(name: "Oracle Park", point: point(572, 321), icon: "baseball.fill", beside: true),
         MapLabel(name: "Exploratorium", point: point(549, 124), icon: "atom"),
         MapLabel(name: "Lands End", point: point(80, 222), icon: "water.waves"),
         MapLabel(name: "Twin\nPeaks", point: point(248, 506), icon: "mountain.2.fill"),
@@ -340,6 +344,7 @@ extension Schematic {
         MapLabel(name: "Candlestick", point: point(534, 652), icon: "wind"),
         MapLabel(name: "Cow Palace", point: point(398, 692), icon: "ticket.fill"),
         // The middle and the west.
+        MapLabel(name: "Gay Beach", point: point(361, 503), icon: "sun.max.fill"),
         MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
         MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
         MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),

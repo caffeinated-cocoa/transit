@@ -32,6 +32,7 @@ struct HomePanel: View {
     let onSelect: (Line?) -> Void
     let rowHeight: CGFloat
     @Environment(\.openURL) private var openURL
+    @State private var confirmingReset = false
 
     private var services: [LiveTransit.Service] { LiveTransit.services(for: model.selectedLines) }
     private var failed: [LiveTransit.Service] { services.filter { live.failures[$0] != nil } }
@@ -83,10 +84,11 @@ struct HomePanel: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { state.height = $0 }
-        .sheet(isPresented: $state.showingEditor) {
-            NetworkEditor(lines: model.lines, selection: model.selection, places: model.places,
-                          onSave: { model.save($0, $1); state.showingEditor = false },
-                          onCancel: { state.showingEditor = false })
+        .fullScreenCover(isPresented: $state.showingEditor) {
+            LineChooser(model: model, onCancel: { state.showingEditor = false }) { picked in
+                model.save(picked, model.places)
+                state.showingEditor = false
+            }
         }
         .sheet(isPresented: $state.showingPlaces) {
             PlaceEditor(places: Binding(get: { model.places }, set: { model.savePlaces($0) }))
@@ -191,6 +193,17 @@ struct HomePanel: View {
             }
             .foregroundStyle(.primary)
         }
+        #if DEBUG
+        Button("Erase All Settings", systemImage: "trash", role: .destructive) { confirmingReset = true }
+            .confirmationDialog("Erase All Settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                Button("Erase All Settings", role: .destructive) {
+                    locator.clear()
+                    model.reset()
+                }
+            } message: {
+                Text("This deletes your lines and places, and starts setup again.")
+            }
+        #endif
     }
 
     private var statusMessage: String {

@@ -21,19 +21,12 @@ struct TransitApp: App {
                 } else if model.needsWelcome {
                     Welcome(model: model, locator: locator)
                 } else if model.selection.isEmpty {
-                    NetworkEditor(
-                        lines: model.lines,
-                        selection: model.selection,
-                        places: model.places,
-                        onSave: model.save,
-                        onCancel: nil
-                    )
+                    LineChooser(model: model) { model.save($0, model.places) }
                 } else {
                     Dashboard(model: model, locator: locator)
                 }
             }
-            // Setup is always light, through choosing lines.
-            .preferredColorScheme(model.needsWelcome || model.selection.isEmpty ? .light : model.previewScheme)
+            .preferredColorScheme(model.previewScheme)
             .onChange(of: phase, initial: true) {
                 if phase == .active { locator.resume() }
                 if phase == .background { locator.pause() }
@@ -99,6 +92,16 @@ final class TransitModel {
             defaults.set(data, forKey: placesKey)
         }
     }
+
+    #if DEBUG
+    /// Forgets everything and goes back to setup.
+    func reset() {
+        if !preview { [selectionKey, placesKey, welcomedKey].forEach(defaults.removeObject) }
+        places = []
+        needsWelcome = true
+        select([])
+    }
+    #endif
 
     func finishWelcome() {
         needsWelcome = false

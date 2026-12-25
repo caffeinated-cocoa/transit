@@ -23,4 +23,5 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 - `Marker.isNext` marks the closest vehicle each way. A selected line shows only those. Lines over half a mile away fade and show none until selected.
 - `HomePanel` must not recompute or lay out while its height changes; only `Reveal` and `AbovePanel` read `PanelState.height`. Otherwise dragging the sheet loops.
 - `Transit/Realtime/` owns foreground requests, matching and motion. `LiveTransit` schedules every service and holds its failure state. Muni vehicles arrive as `VehicleObservation` positions; BART and Caltrain arrive as `TrainRun` station times. Don't match live trip IDs against bundled timetables: they change with each schedule. Never turn a failed request into simulated service. No live requests in automated tests.
+- `Transit/Views/LineChooser.swift` picks lines, both in setup and from Edit Lines. Its vehicles are a demonstration.
 - `Transit/Views/` owns SwiftUI. The Xcode project synchronizes `Transit/`; keep command-line test entry points under `Tools/`.

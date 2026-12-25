@@ -11,7 +11,7 @@ struct Line: Codable, Identifiable, Sendable {
     var serviceBadge: String { mode == "bart" ? "BART" : badge }
     var serviceName: String { mode == "bart" ? "BART" : name }
     var serviceColor: Color { mode == "bart" ? Color(red: 0, green: 141.0 / 255, blue: 173.0 / 255) : color }
-    var badge: String { mode == "bart" ? String(id.suffix(1)) : id }
+    var badge: String { mode == "bart" ? String(id.suffix(1)) : mode == "train" ? name : id }
     /// Which way each pattern runs. Rail and the T list the inbound one first, other lines the outbound one.
     var inboundPattern: Int { mode == "bart" || mode == "train" || id == "T" ? 0 : 1 }
     var color: Color {
@@ -58,6 +58,8 @@ struct MapLabel {
     let name: String
     let point: CGPoint
     var icon: String? = nil
+    /// Puts the name beside the symbol instead of under it.
+    var beside = false
 }
 
 enum StopKind { case terminal, transfer, station, local }

@@ -1,34 +1,49 @@
 import SwiftUI
 
-/// Two short screens shown once: location, then places.
+/// Three short screens shown once: lines, location, then places.
 struct Welcome: View {
+    private enum Step { case location, places }
+
     let model: TransitModel
     let locator: Locator
 
-    @State private var showingPlaces = ProcessInfo.processInfo.arguments.contains("-welcome-places")
+    @State private var path: [Step] = {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("-welcome-places") ? [.location, .places] : args.contains("-welcome-location") ? [.location] : []
+    }()
     @State private var asking = false
 
     var body: some View {
-        NavigationStack {
-            SetupPage(icon: "location.fill", title: "See What’s Nearby",
-                      text: "Transit SF uses your location to show nearby stops and the next buses and trains.",
-                      privacy: "Your location stays on your iPhone.") {
-            } actions: {
-                Button {
-                    locator.locate()
-                    if locator.enabled && locator.authorization == .notDetermined { asking = true } else { showingPlaces = true }
-                } label: {
-                    Text("Continue")
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(asking)
+        NavigationStack(path: $path) {
+            LineChooser(model: model, welcome: true, active: path.isEmpty) { picked in
+                model.save(picked, model.places)
+                path = [.location]
             }
-            .navigationDestination(isPresented: $showingPlaces) { WelcomePlaces(model: model) }
+                .navigationDestination(for: Step.self) { step in
+                    switch step {
+                    case .location: location
+                    case .places: WelcomePlaces(model: model)
+                    }
+                }
         }
         .onChange(of: locator.authorization) {
             guard asking, locator.authorization != .notDetermined else { return }
             asking = false
-            showingPlaces = true
+            path = [.location, .places]
+        }
+    }
+
+    private var location: some View {
+        SetupPage(icon: "location.fill", title: "See What’s Nearby",
+                  text: "Transit SF uses your location to show nearby stops and the next buses and trains.",
+                  privacy: "Your location stays on your iPhone.") {
+        } actions: {
+            Button("Continue") {
+                locator.locate()
+                if locator.enabled && locator.authorization == .notDetermined { asking = true } else { path = [.location, .places] }
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(asking)
         }
     }
 }
@@ -36,6 +51,7 @@ struct Welcome: View {
 private struct WelcomePlaces: View {
     let model: TransitModel
     @State private var places: [Place]
+    @State private var sheet: PlaceSheet?
 
     init(model: TransitModel) {
         self.model = model
@@ -43,9 +59,9 @@ private struct WelcomePlaces: View {
     }
 
     var body: some View {
-        SetupPage(icon: "mappin.and.ellipse", title: "Add Your Places",
-                  text: "Keep home, work, and the places you visit regularly on your map.", privacy: PlaceRows.privacy) {
-            PlaceRows(places: $places)
+        SetupPage(icon: "mappin.and.ellipse", title: "Add Places",
+                  text: "See home, work, and the places you visit most on your map.", privacy: PlaceRows.privacy) {
+            PlaceRows(places: $places, sheet: $sheet)
         } actions: {
             Button("Continue") { model.finishWelcome() }
                 .buttonStyle(.glassProminent)
@@ -53,6 +69,7 @@ private struct WelcomePlaces: View {
             Button("Set Up Later") { model.finishWelcome() }
                 .buttonStyle(.glass)
         }
+        .placeSheet($sheet, places: $places)
         .onChange(of: places) {
             // Preview launches never save.
             if !model.preview { model.savePlaces(places) }

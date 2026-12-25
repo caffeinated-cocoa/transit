@@ -18,7 +18,10 @@ struct Neighborhood {
 enum Emblem {
     case symbol(String, UInt32)
     case rainbow, leather, transgender
-    case papelPicado, onionDome, lantern, pagoda, peace, topHat, gem
+    case papelPicado, onionDome, lantern, pagoda, peace, topHat, gem, cityHall
+
+    /// Sights that deserve better than a system symbol.
+    static let sights: [String: Emblem] = ["City Hall": .cityHall]
 
     static let size = CGSize(width: 15, height: 14)
 
@@ -87,6 +90,19 @@ enum Emblem {
                 $0.move(to: point(0, -5.5)); $0.addLine(to: point(0, 5.5))
                 $0.move(to: point(-3.9, 3.9)); $0.addLine(to: .zero); $0.addLine(to: point(3.9, 3.9))
             }, with: ink, lineWidth: 1.6)
+        case .cityHall:
+            // The dome on its drum, over the long colonnade.
+            let gold = GraphicsContext.Shading.color(Drawing.rgb(0xD6A138)), stone = GraphicsContext.Shading.color(Drawing.rgb(0x9A958C))
+            context.stroke(Path { $0.addLines(points([(0, -7.4), (0, -4.5)])) }, with: gold, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            context.fill(Path {
+                $0.move(to: point(-3.4, -0.9))
+                $0.addCurve(to: point(3.4, -0.9), control1: point(-3.4, -7), control2: point(3.4, -7))
+                $0.closeSubpath()
+            }, with: gold)
+            context.fill(Path(CGRect(x: -3.4, y: -0.6, width: 6.8, height: 1.7)), with: stone)
+            context.fill(Drawing.rounded(CGRect(x: -7, y: 1.4, width: 14, height: 1.3), radius: 0.4), with: stone)
+            for column in 0..<6 { context.fill(Path(CGRect(x: -6.4 + CGFloat(column) * 2.3, y: 2.7, width: 1.3, height: 2.6)), with: stone) }
+            context.fill(Drawing.rounded(CGRect(x: -7, y: 5.2, width: 14, height: 1.3), radius: 0.4), with: stone)
         case .topHat:
             // Snob Hill.
             let felt = GraphicsContext.Shading.color(edge)

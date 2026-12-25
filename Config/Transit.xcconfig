@@ -1,2 +1,4 @@
 TRANSIT_511_KEY =
 #include? "Secrets.xcconfig"
+
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
