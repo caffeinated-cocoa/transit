@@ -341,7 +341,6 @@ extension Schematic {
         MapLabel(name: "Glen Canyon", point: point(288, 566), icon: "leaf.fill"),
         MapLabel(name: "Baker Beach", point: point(142, 190), icon: "beach.umbrella.fill"),
         MapLabel(name: "Windmills", point: point(52, 340), icon: "fan.fill"),
-        MapLabel(name: "Moraga Steps", point: point(166, 494), icon: "stairs"),
         MapLabel(name: "Stern Grove", point: point(150, 612), icon: "music.mic"),
         MapLabel(name: "Fort Funston", point: point(52, 718), icon: "paperplane.fill"),
     ]

@@ -777,10 +777,10 @@ struct Drawing {
     private static func separated(_ station: Station) -> [Station] {
         var groups: [[(line: String, stop: MapStop)]] = []
         for member in station.members {
-            // The F runs on the surface, apart from the stations below it.
+            // The F runs on the surface, apart from the stations below it, until it ends at Castro.
             func joins(_ group: [(line: String, stop: MapStop)]) -> Bool {
                 group.contains {
-                    ($0.line == "F") == (member.line == "F") && distance($0.stop.point, member.stop.point) <= 26
+                    (($0.line == "F") == (member.line == "F") || station.name == "Castro") && distance($0.stop.point, member.stop.point) <= 28
                 }
             }
             let near = groups.filter(joins)

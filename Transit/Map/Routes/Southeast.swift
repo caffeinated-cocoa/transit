@@ -50,7 +50,7 @@ extension Schematic {
         ], stops: [
             stop("Daly City", 266, 694, .terminal),
             stop("Balboa Park", 266, y, .transfer),
-            stop("Geneva & Mission", 318, y),
+            stop("Geneva & Mission", 338, 636),
             stop("Excelsior", 365, 628),
             stop("University & Bacon", 420, 628),
             stop("Phelps & Williams", 490, 588),

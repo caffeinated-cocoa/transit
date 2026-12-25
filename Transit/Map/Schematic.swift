@@ -62,7 +62,7 @@ struct Schematic {
         func marketStops(_ id: String, through lastX: CGFloat) -> [MapStop] {
             let stations: [(String, CGFloat)] = [
                 ("Embarcadero", 505), ("Montgomery", 480), ("Powell", 455),
-                ("Civic Center", 430), ("Van Ness", 405), ("Church", id == "F" ? 356 : 356), ("Castro", 280),
+                ("Civic Center", 430), ("Van Ness", 405), ("Church", 356), ("Castro", 280),
             ]
             return stations.filter { $0.1 >= lastX }.map { name, x in
                 let subwayTerminal = name == "Embarcadero" && ["J", "K", "L", "M"].contains(id)
@@ -112,7 +112,7 @@ struct Schematic {
                     stop("Fillmore & Hayes", 310, 275, .local),
                     stop("Duboce", 310, 320, .transfer),
                     stop("Church & 14th", 310, 385, .local),
-                    stop("16th & Church", 310, 462, .transfer),
+                    stop("16th & Church", 345, 462, .transfer),
                     stop("16th & Mission", 400, 462, .transfer),
                     stop("Potrero", 462, 462),
                     stop("Chase Center", 525, 425, .transfer),
@@ -155,7 +155,7 @@ struct Schematic {
         case "J":
             return Drawing(
                 vertices: [Metro.embarcadero, Metro.nWest.start] + Metro.j.curve + points([
-                    (345, 580), (295, 630),
+                    (345, 580), (304, 621),
                 ]),
                 stops: c.marketStops(id, through: 356) + [
                     stop("16th & Church", 345, 462, .transfer),
@@ -164,7 +164,7 @@ struct Schematic {
                     stop("Church & 28th", 345, 553, .local),
                     stop("30th & Church", 345, 580, .transfer),
                     stop("Glen Park", 325, 600, .transfer),
-                    stop("Balboa Park", 295, 630, .terminal),
+                    stop("Balboa Park", 304, 621, .terminal),
                 ]
             )
         case "K", "L", "M":
@@ -172,12 +172,12 @@ struct Schematic {
         case "N":
             return Drawing(
                 vertices: points([
-                    (508, 348), (556, 300), (556, 220),
+                    (505, 351), (556, 300), (556, 220),
                 ]) + Array(Metro.nEast.curve.reversed()) + [Metro.embarcadero] + Metro.nWest.curve + points([
                     (296, 320), (188, 428), (48, 428),
                 ]),
                 stops: [
-                    stop("4th & King", 508, 348, .terminal),
+                    stop("4th & King", 505, 351, .terminal),
                     stop("Oracle Park", 544, 312),
                     stop("Brannan", 556, 280, .local),
                     stop("Folsom", 556, 245, .local),
@@ -306,23 +306,23 @@ struct Schematic {
         let sharedStops = stops + [stop("St. Francis Circle", 158, 552, .transfer)]
         if id == "K" {
             return Drawing(
-                vertices: sharedVertices + Metro.k.curve + points([(172, 590), (255, 590), (265, 600), (265, 630)]),
+                vertices: sharedVertices + Metro.k.curve + points([(172, 590), (255, 590), (265, 600), (265, 611), (275, 621), (304, 621)]),
                 stops: sharedStops + [
                     stop("Ocean & Junipero Serra", 180, 590),
                     stop("Ocean & Miramar", 218, 590, .local),
-                    stop("City College", 265, Grid.ocean),
-                    stop("Balboa Park", 265, 630, .terminal),
+                    stop("City College", 265, 606),
+                    stop("Balboa Park", 304, 621, .terminal),
                 ]
             )
         }
         return Drawing(
-            vertices: sharedVertices + [Metro.k.start] + points([(120, 590), (120, 650), (138, 668), (225, 668), (235, 658), (235, 630)]),
+            vertices: sharedVertices + [Metro.k.start] + points([(120, 590), (120, 650), (138, 668), (257, 668), (304, 621)]),
             stops: sharedStops + [
                 stop("Stonestown", 120, 606),
                 stop("SF State", 120, 638),
                 stop("Randolph & Arch", 153, 668, .local),
                 stop("Ocean View", 195, 668),
-                stop("Balboa Park", 235, 630, .terminal),
+                stop("Balboa Park", 304, 621, .terminal),
             ]
         )
     }
@@ -385,10 +385,10 @@ struct Schematic {
 private enum Metro {
     static let embarcadero = point(505, 205)
     static let nEast = Junction(from: embarcadero, via: point(523, 187), toward: point(556, 220))
-    static let nWest = Junction(from: embarcadero, via: point(390, 320), toward: point(296, 320))
-    static let j = Junction(from: embarcadero, via: point(345, 365), toward: point(345, 500))
-    static let l = Junction(from: point(190, 520), via: point(176, 534), toward: point(66, 534))
-    static let k = Junction(from: point(158, 552), via: point(146, 564), toward: point(172, 590))
+    static let nWest = Junction(at: point(405, 305), via: point(390, 320), toward: point(296, 320))
+    static let j = Junction(at: point(356, 354), via: point(345, 365), toward: point(345, 500))
+    static let l = Junction(at: point(190, 520), via: point(176, 534), toward: point(66, 534))
+    static let k = Junction(at: point(158, 552), via: point(146, 564), toward: point(172, 590))
 
     struct Junction {
         let curve: [CGPoint]
@@ -398,11 +398,21 @@ private enum Metro {
         // Sampling in small steps keeps Track's corner rounding from cutting
         // the shared endpoint away differently on the branch and trunk.
         init(from a: CGPoint, via b: CGPoint, toward c: CGPoint) {
+            self.init(from: a, via: b, toward: c, cut: nil)
+        }
+
+        /// A branch that leaves the trunk right at a station, so its end sits under the marker.
+        init(at station: CGPoint, via b: CGPoint, toward c: CGPoint) {
+            self.init(from: station, via: b, toward: c, cut: distance(station, b))
+        }
+
+        private init(from a: CGPoint, via b: CGPoint, toward c: CGPoint, cut wanted: CGFloat?) {
             let incoming = point((a.x - b.x) / distance(a, b), (a.y - b.y) / distance(a, b))
             let outgoing = point((c.x - b.x) / distance(b, c), (c.y - b.y) / distance(b, c))
             let turn = acos(max(-1, min(1, -incoming.x * outgoing.x - incoming.y * outgoing.y)))
-            let cut = min(8, 7 * tan(turn / 2))
+            let cut = wanted ?? min(8, 7 * tan(turn / 2))
             curve = (0...16).map { step in
+                if step == 0, wanted != nil { return a }
                 let t = CGFloat(step) / 16
                 let u = 1 - t
                 return point(

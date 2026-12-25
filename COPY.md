@@ -55,5 +55,5 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 ## Map names
 
 - Neighborhoods, each with an emblem: CASTRO rainbow flag · SOMA leather pride flag · MISSION papel picado · TENDERLOIN transgender flag · CHINATOWN lantern · NORTH BEACH coffee · NOB HILL top hat · MARINA Palace of Fine Arts · PACIFIC HEIGHTS gem · JAPANTOWN Peace Pagoda · HAIGHT peace sign · RICHMOND onion dome · SUNSET fog · PRESIDIO tree · NOE VALLEY stroller · POTRERO HILL beer · DOGPATCH hammer · BAYVIEW theater masks · EXCELSIOR globe
-- Sights: Alcatraz · Treasure Island · Ferry Building · Oracle Park · Sutro Baths · Conservatory of Flowers · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Windmills · Moraga Steps · Stern Grove · Fort Funston
+- Sights: Alcatraz · Treasure Island · Ferry Building · Oracle Park · Sutro Baths · Conservatory of Flowers · Twin Peaks · Vermont St · Bernal Hill · Heron’s Head · McLaren Park · Candlestick · Cow Palace · Glen Canyon · Baker Beach · Windmills · Stern Grove · Fort Funston
 - Around the bay: MARIN · SAUSALITO · SAN RAFAEL · BERKELEY · OAKLAND · ALAMEDA · FREMONT · PACIFICA · SOUTH SAN FRANCISCO · SAN MATEO · PALO ALTO · SAN JOSE · Mt. Tamalpais · Muir Woods · Angel Island · Campanile · Lake Merritt · OAK · SFO · Mavericks · Stanford

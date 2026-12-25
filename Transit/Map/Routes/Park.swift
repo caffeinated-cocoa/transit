@@ -66,7 +66,7 @@ extension Schematic {
             stop("Sunset Blvd", Grid.sunset, 428),
             stop("Taraval & Sunset", Grid.sunset, 534),
             stop("19th & Holloway", Grid.nineteenthAve, holloway, .transfer),
-            stop("Balboa Park", 296, oceanAve, .transfer),
+            stop("Balboa Park", 304, oceanAve, .transfer),
             stop("Mansell & Bayshore", 440, holloway),
             stop("Bayview", 512, oceanAve, .terminal),
         ])
