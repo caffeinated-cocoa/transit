@@ -202,14 +202,14 @@ struct Motion {
         }
         var demoVehicles: [DemoVehicle] = []
         for (index, route) in routes.enumerated() {
-            let count = max(3, Int(min(6, (1.5 + route.artwork.length / 150).rounded())))
+            // About as many as really run, evenly apart, and staggered where lines share a street.
+            let count = route.artwork.length > 300 ? 4 : 3
+            let stagger = (Double(index) * 0.618).truncatingRemainder(dividingBy: 1)
             let seed = route.line.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 997 }
             let speed = 15 + Double(seed % 11)
             let secondsPerLeg = max(28, route.artwork.length / speed)
             for slot in 0..<count {
-                let jitter = Double((seed + slot * 47) % 13) / 50
-                let fraction = (Double(slot) + 0.38 + jitter) / Double(count)
-                let phase = (slot + seed).isMultiple(of: 2) ? fraction : 2 - fraction
+                let phase = 2 * (Double(slot) + stagger) / Double(count)
                 demoVehicles.append(DemoVehicle(id: "demo:\(route.line.id):\(slot)", route: index,
                                                 phase: phase, secondsPerLeg: secondsPerLeg))
             }
@@ -348,6 +348,8 @@ struct Motion {
             let meters: Double
             /// Where J, K, L, M and N compete: inbound at the same stop.
             let shared: Int?
+            /// How far the rider is from it, in meters.
+            let away: Double
         }
         fileprivate struct Passes {
             var forward: Pass?
@@ -390,7 +392,7 @@ struct Motion {
                     shared = sharedStops[stop.stop.id] ?? sharedStops.count
                     sharedStops[stop.stop.id] = shared
                 }
-                let pass = Focus.Pass(stop: stop.stop, meters: stop.meters, shared: shared)
+                let pass = Focus.Pass(stop: stop.stop, meters: stop.meters, shared: shared, away: distances[index])
                 if forward { all.forward = pass } else { all.backward = pass }
                 if distances[index] <= reach {
                     if forward { walkable.forward = pass } else { walkable.backward = pass }
@@ -401,6 +403,17 @@ struct Motion {
             anywhere.append(all)
         }
         return Focus(passes: passes, anywhere: anywhere, sharedCount: sharedStops.count, near: near)
+    }
+
+    /// The stop that a line's times are for, and where it is along the drawn line.
+    func stop(on line: String, focus: Focus) -> (stop: Stop, point: CGPoint)? {
+        guard let index = routes.firstIndex(where: { $0.line.id == line }) else { return nil }
+        let route = routes[index], passes = focus.anywhere[index]
+        let options = [true, false].compactMap { forward in passes[forward].map { (forward: forward, pass: $0) } }
+        guard let closest = options.min(by: { $0.pass.away < $1.pass.away }),
+              let direction = route.directions.first(where: { $0.alignment.forward == closest.forward }) else { return nil }
+        let distance = direction.alignment.artwork(at: closest.pass.meters)
+        return (closest.pass.stop, route.artwork.pose(at: distance, forward: closest.forward).0)
     }
 
     private static func isEmbarcadero(_ name: String) -> Bool {
@@ -699,12 +712,16 @@ struct Motion {
         let abbreviations = ["street": "st", "avenue": "ave", "boulevard": "blvd", "road": "rd"]
         let words = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .replacingOccurrences(of: "&", with: " and ")
+            // BART writes "16th Street / Mission".
+            .replacingOccurrences(of: " / ", with: " and ")
             .split { !$0.isLetter && !$0.isNumber }
         return words.map { abbreviations[String($0)] ?? String($0) }.joined(separator: " ")
     }
 
     private static func anchorName(_ name: String) -> String {
         let normalized = stopName(name)
+        // The T's station joins Powell underground.
+        if normalized.hasPrefix("union square market") { return "powell" }
         let parts = normalized.components(separatedBy: " and ")
         guard parts.count == 2 else { return normalized }
         let streetTypes = ["st", "ave", "blvd", "rd"]

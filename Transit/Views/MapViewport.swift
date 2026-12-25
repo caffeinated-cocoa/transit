@@ -22,6 +22,10 @@ struct MapViewport: UIViewRepresentable {
     let move: Move
     /// Screen area covered by controls. The map centers in what remains.
     let insets: EdgeInsets
+    /// Puts the map together in front of the rider, once per launch.
+    var opens = false
+    /// The rider's position is on its way.
+    var locating = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -38,7 +42,7 @@ struct MapViewport: UIViewRepresentable {
         view.show(MapView.Content(
             tracks: tracks, places: places, location: location, focus: focus, motion: motion, demo: demo,
             selected: selectedLine, move: move, insets: insets, dark: colorScheme == .dark,
-            active: scenePhase == .active, reduceMotion: reduceMotion
+            active: scenePhase == .active, reduceMotion: reduceMotion, opens: opens, locating: locating
         ))
     }
 
@@ -60,7 +64,15 @@ final class MapView: UIView, UIScrollViewDelegate {
         let dark: Bool
         let active: Bool
         let reduceMotion: Bool
+        let opens: Bool
+        let locating: Bool
     }
+
+    /// The lines that were near the rider last time.
+    static let nearKey = "transit.near"
+
+    /// Whether the map has put itself together since the app launched.
+    static var hasOpened = false
 
     /// Everything the rider can pan to.
     private static let region = CGRect(x: -700, y: -900, width: 2_200, height: 2_600)
@@ -84,6 +96,9 @@ final class MapView: UIView, UIScrollViewDelegate {
     private var riderFocus: Motion.Focus?
     private var link: CADisplayLink?
     private var placed = false
+    private var opening: UIHostingController<MapOpening>?
+    /// The map changed while it was putting itself together.
+    private var isOutdated = false
     private var lastSize = CGSize.zero
 
     override init(frame: CGRect) {
@@ -124,11 +139,14 @@ final class MapView: UIView, UIScrollViewDelegate {
         content = new
         let previouslyNear = riderFocus?.near ?? []
         riderFocus = new.focus.map { new.motion.focus(lat: $0.latitude, lon: $0.longitude, keeping: previouslyNear) }
+        if new.opens, !new.demo, new.location != nil, let near = riderFocus?.near, near != previouslyNear {
+            UserDefaults.standard.set(near.sorted(), forKey: Self.nearKey)
+        }
         backgroundColor = UIColor(Drawing.Ink(dark: new.dark).land)
         vehicles.location = new.location
         vehicles.dark = new.dark
 
-        let key = Self.key(new, quiet: quiet)
+        let key = Self.key(new, quiet: quiet, stop: riderStop)
         if key != styleKey {
             styleKey = key
             if placed { redraw() }
@@ -149,14 +167,31 @@ final class MapView: UIView, UIScrollViewDelegate {
 
     /// Lines out of walking distance recede, unless that would be all of them.
     private var quiet: Set<String> {
-        guard let content, let near = riderFocus?.near, !near.isEmpty else { return [] }
-        return Set(content.tracks.map(\.line.id)).subtracting(near)
+        guard let content else { return [] }
+        let lines = Set(content.tracks.map(\.line.id))
+        var near = riderFocus?.near ?? []
+        // Until the rider is found, they are most likely where they were.
+        if content.locating, let last = UserDefaults.standard.stringArray(forKey: Self.nearKey) { near = lines.intersection(last) }
+        return near.isEmpty ? [] : lines.subtracting(near)
     }
 
-    private static func key(_ content: Content, quiet: Set<String>) -> String {
+    /// Where the times of the selected line are for, under the name it has in the panel.
+    private var riderStop: Drawing.RiderStop? {
+        guard let content, let id = content.selected, let riderFocus, let found = content.motion.stop(on: id, focus: riderFocus),
+              let track = content.tracks.first(where: { $0.line.id == id }) else { return nil }
+        // Exactly on a stop that's already drawn there. Every station of BART and Caltrain is.
+        let rail = track.line.mode == "bart" || track.line.mode == "train"
+        let drawn = track.stops.map(\.point).min { hypot($0.x - found.point.x, $0.y - found.point.y) < hypot($1.x - found.point.x, $1.y - found.point.y) }
+        let point = drawn.flatMap { hypot($0.x - found.point.x, $0.y - found.point.y) < (rail ? 40 : 6) ? $0 : nil } ?? found.point
+        // In coarse steps, so that walking doesn't redraw the map.
+        let rider = content.location.map { CGPoint(x: ($0.x / 6).rounded() * 6, y: ($0.y / 6).rounded() * 6) }
+        return Drawing.RiderStop(name: Departures.displayName(found.stop.name), point: point, rider: rider)
+    }
+
+    private static func key(_ content: Content, quiet: Set<String>, stop: Drawing.RiderStop?) -> String {
         let lines = content.tracks.map(\.line.id).joined(separator: ",")
         let places = content.places.map { "\($0.name)\($0.icon)\($0.lat)\($0.lon)" }.joined()
-        return "\(lines)|\(places)|\(content.selected ?? "")|\(quiet.sorted())|\(content.dark)"
+        return "\(lines)|\(places)|\(content.selected ?? "")|\(stop.map { "\($0.name)\($0.point)\($0.rider ?? .zero)" } ?? "")|\(quiet.sorted())|\(content.dark)"
     }
 
     // MARK: - Camera
@@ -164,6 +199,7 @@ final class MapView: UIView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.size != lastSize else { return }
+        finishOpening()
         let center = placed ? self.center(of: lastSize) : nil
         lastSize = bounds.size
         scroll.frame = bounds
@@ -208,6 +244,46 @@ final class MapView: UIView, UIScrollViewDelegate {
         go(to: CGPoint(x: Self.city.midX, y: Self.city.midY), scale: scale(toFit: Self.city), animated: false)
     }
 
+    /// Whether this map still has to put itself together.
+    private var willOpen: Bool {
+        guard let content, content.opens, !Self.hasOpened else { return false }
+        return !content.reduceMotion && !UIAccessibility.isVoiceOverRunning && MapViewport.galleryTime == nil
+    }
+
+    /// Sits between the map and its vehicles, so either can carry on without it.
+    private func startOpening(_ plan: Drawing.Plan) {
+        let scale = scroll.zoomScale, area = visible
+        let host = UIHostingController(rootView: MapOpening(plan: plan, scale: scale, origin: area.origin) { [weak self] in
+            self?.finishOpening()
+        })
+        host.safeAreaRegions = []
+        host.view.isUserInteractionEnabled = false
+        host.view.bounds.size = bounds.size
+        host.view.center = CGPoint(x: area.midX, y: area.midY)
+        host.view.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
+        world.insertSubview(host.view, belowSubview: vehicles)
+        opening = host
+        vehicles.alpha = 0
+    }
+
+    /// Vehicles come last. Moving the map brings them right away.
+    private func finishOpening() {
+        guard let host = opening else { return }
+        opening = nil
+        // The map is drawn only now, as both at once would stutter. It goes over the opening, which shows
+        // through until each tile is ready.
+        if let map = tiles.last {
+            world.insertSubview(map.view, aboveSubview: host.view)
+            map.cover(visible, spare: 0)
+        }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction]) { self.vehicles.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { host.view.removeFromSuperview() }
+        guard isOutdated else { return }
+        isOutdated = false
+        // Gently, now that the map stands still.
+        redraw(over: 0.6)
+    }
+
     private func centerOnRider() {
         guard let focus = content?.focus else { return }
         go(to: Schematic.project(lat: focus.latitude, lon: focus.longitude), scale: Self.riderScale, animated: true)
@@ -222,9 +298,9 @@ final class MapView: UIView, UIScrollViewDelegate {
         var extras = markers().map(\.point)
         if let focus = content.focus {
             let rider = Schematic.project(lat: focus.latitude, lon: focus.longitude)
-            func reach(_ stop: MapStop) -> CGFloat { hypot(stop.point.x - rider.x, stop.point.y - rider.y) }
-            guard let stop = track.stops.min(by: { reach($0) < reach($1) }) else { return }
-            area = CGRect(origin: stop.point, size: .zero)
+            guard let stop = riderStop else { return }
+            // With room for its name on either side.
+            area = CGRect(origin: stop.point, size: .zero).insetBy(dx: -80, dy: 0)
             extras.insert(rider, at: 0)
         } else {
             guard let first = track.points.first else { return }
@@ -252,6 +328,7 @@ final class MapView: UIView, UIScrollViewDelegate {
             redraw()
             return
         }
+        finishOpening()
         UIView.animate(springDuration: 0.55, bounce: 0, options: [.allowUserInteraction], animations: apply)
         redraw()
     }
@@ -261,18 +338,21 @@ final class MapView: UIView, UIScrollViewDelegate {
     private var visible: CGRect { world.convert(bounds, from: self) }
 
     /// Draws a fresh set of tiles for the current zoom and look, then fades it in over the old one.
-    private func redraw() {
+    private func redraw(over duration: TimeInterval = 0.22) {
         guard let content, bounds.width > 0 else { return }
+        guard opening == nil else { return isOutdated = true }
         let style = Drawing.Style(tracks: content.tracks, places: content.places,
-                                  selected: content.selected, quiet: quiet, dark: content.dark)
+                                  selected: content.selected, quiet: quiet, riderStop: riderStop, dark: content.dark)
         let set = TileSet(style: style, scale: scroll.zoomScale, region: Self.region)
         world.insertSubview(set.view, belowSubview: vehicles)
-        set.cover(visible, spare: 0)
+        if willOpen { startOpening(set.plan) }
+        if content.opens { Self.hasOpened = true }
+        if opening == nil { set.cover(visible, spare: 0) }
         let old = tiles
         tiles.append(set)
         guard !old.isEmpty else { return }
         set.view.alpha = 0
-        UIView.animate(withDuration: 0.22, delay: 0.04, options: [.allowUserInteraction, .curveEaseInOut]) {
+        UIView.animate(withDuration: duration, delay: 0.04, options: [.allowUserInteraction, .curveEaseInOut]) {
             set.view.alpha = 1
         } completion: { _ in
             old.forEach { $0.view.removeFromSuperview() }
@@ -280,10 +360,14 @@ final class MapView: UIView, UIScrollViewDelegate {
         }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { finishOpening() }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { finishOpening() }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { world }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        tiles.last?.cover(visible, spare: 160 / scroll.zoomScale)
+        if opening == nil { tiles.last?.cover(visible, spare: 160 / scroll.zoomScale) }
         vehicles.mapMoved()
     }
 
@@ -361,9 +445,10 @@ final class MapView: UIView, UIScrollViewDelegate {
     }
 
     fileprivate func step() {
-        guard placed, let content else { return }
+        guard placed, opening == nil, let content else { return }
         vehicles.scale = scroll.zoomScale
         vehicles.show(markers(), focused: content.selected != nil, names: content.selected == nil ? [] : tiles.last?.plan.names ?? [],
+                      stop: tiles.last?.plan.riderStop ?? [],
                       visible: world.convert(open(bounds.size), from: self))
     }
 }

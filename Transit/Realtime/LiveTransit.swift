@@ -28,10 +28,12 @@ final class LiveTransit {
     private var runs: [Service: [TrainRun]] = [:]
     @ObservationIgnored private let feed = VehicleFeed()
 
-    @ObservationIgnored private var lines: [Line]
+    /// Every line, as vehicles on one tell how long the others take.
+    @ObservationIgnored private let allLines: [Line]
+    @ObservationIgnored private var travelTimes = TravelTimes()
 
-    init(tracks: [Track], preview: Bool) {
-        lines = tracks.map(\.line)
+    init(tracks: [Track], lines: [Line], preview: Bool) {
+        allLines = lines
         key = (Bundle.main.object(forInfoDictionaryKey: "Transit511Key") as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         demo = preview || key.isEmpty
@@ -59,8 +61,6 @@ final class LiveTransit {
 
     func show(_ tracks: [Track]) {
         motion = Motion(tracks: tracks)
-        lines = tracks.map(\.line)
-        observations = Estimates.fill(observations, lines: lines)
         // Expiry must follow the time of each response, not of this change.
         if let date = updates[.muni] { motion.update(observations, at: max(date, .now)) }
         for service in [Service.bart, .caltrain] {
@@ -116,7 +116,8 @@ final class LiveTransit {
     private func refresh(_ service: Service) async throws {
         switch service {
         case .muni:
-            let result = Estimates.fill(try await feed.fetch(key: key), lines: lines)
+            let vehicles = try await feed.fetch(key: key)
+            let result = Estimates.fill(vehicles, lines: allLines, times: &travelTimes)
             try Task.checkCancellation()
             observations = result
             motion.update(result, at: .now)

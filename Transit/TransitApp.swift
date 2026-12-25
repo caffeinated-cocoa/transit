@@ -96,7 +96,7 @@ final class TransitModel {
     #if DEBUG
     /// Forgets everything and goes back to setup.
     func reset() {
-        if !preview { [selectionKey, placesKey, welcomedKey, FocusTip.seenKey].forEach(defaults.removeObject) }
+        if !preview { [selectionKey, placesKey, welcomedKey, FocusTip.seenKey, MapView.nearKey].forEach(defaults.removeObject) }
         places = []
         needsWelcome = true
         select([])

@@ -20,10 +20,14 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 - `Transit/Map/Emblems.swift` holds neighborhood names and symbols. Each should show the neighborhood's real character. No car symbols. Keep the north from filling up while the south sits empty.
 - `Tools/parks.py` compiles DataSF park outlines into `Transit/Resources/parks.json`. `Transit/Map/Surroundings.swift` holds scenery outside the city.
 - BART (to Millbrae and West Oakland) and Caltrain (to Millbrae) are the only lines drawn beyond the city. The map opens on `MapView.city`, and pinching settles there.
+- `Drawing.assemble` builds the map piece by piece: slowly before first choosing lines (`MapIntro`), and in under a second on each later launch (`MapOpening`, inside `MapView`). Keep the second under a second.
 - `Drawing.Plan` places every name once for the whole map at stepped zoom levels, never by what is on screen, so panning can't move a label. `MapViewport` draws it in tiles inside a `UIScrollView`.
 - `Transit/Views/VehicleLayer.swift` holds live vehicles as views inside the scrolled map. Minutes appear only on the focused line.
+- `Drawing.RiderStop` is the stop a selected line’s times are for, from `Motion.stop`; it is drawn larger and named as in Nearby. Faded lines keep a faint marker and name at each end.
+- Each line has its badge near both ends. End names come first, and no name may cross a line; `checkNames` fails when an end or transfer goes unnamed up close.
+- A bus and its Rapid or express are one line in `Drawing.ribbons` while they run together.
 - `Marker.isNext` marks the closest vehicle each way. A selected line shows only those. Lines over a third of a mile away fade and show none until selected.
 - `HomePanel` must not recompute or lay out while its height changes; only `Reveal` and `AbovePanel` read `PanelState.height`. Otherwise dragging the sheet loops.
-- `Transit/Realtime/` owns foreground requests, matching and motion. `LiveTransit` schedules every service and holds its failure state. Muni vehicles arrive as `VehicleObservation` positions; BART and Caltrain arrive as `TrainRun` station times. Don't match live trip IDs against bundled timetables: they change with each schedule. Never turn a failed request into simulated service. No live requests in automated tests.
+- `Transit/Realtime/` owns foreground requests, matching and motion. `LiveTransit` schedules every service and holds its failure state. Muni vehicles arrive as `VehicleObservation` positions; BART and Caltrain arrive as `TrainRun` station times. `Estimates` fills in the many Muni vehicles that report no times, from stop-to-stop `TravelTimes` that all lines' vehicles share; never use one speed for a whole line. Don't match live trip IDs against bundled timetables: they change with each schedule. Never turn a failed request into simulated service. No live requests in automated tests.
 - `Transit/Views/LineChooser.swift` picks lines, both in setup and from Edit Lines. Its map has no vehicles.
 - `Transit/Views/` owns SwiftUI. The Xcode project synchronizes `Transit/`; keep command-line test entry points under `Tools/`.

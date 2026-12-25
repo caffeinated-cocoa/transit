@@ -191,14 +191,14 @@ struct HomePanel: View {
     }
 
     private var edits: some View {
-        HStack(spacing: 12) {
-            Button("Edit Lines", systemImage: "slider.horizontal.3") { state.showingEditor = true }
-            Button("Edit Places", systemImage: "mappin.and.ellipse") { state.showingPlaces = true }
+        HStack(spacing: 10) {
+            edit("Edit Lines", icon: "slider.horizontal.3") { state.showingEditor = true }
+            edit("Edit Places", icon: "mappin.and.ellipse") { state.showingPlaces = true }
         }
         .font(.subheadline.weight(.semibold))
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
         .buttonSizing(.flexible)
@@ -206,13 +206,20 @@ struct HomePanel: View {
         .listRowBackground(Color.clear)
     }
 
+    private func edit(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(title).foregroundStyle(Color.primary) } icon: { Image(systemName: icon).foregroundStyle(.tint) }
+        }
+    }
+
     @ViewBuilder private var settings: some View {
         Button("Legal Notices", systemImage: "info.circle") { state.showingNotices = true }
         Button { state.showingStatus = true } label: {
             LabeledContent {
                 Text(failed.isEmpty ? lastUpdate.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" } ?? status : status)
+                    .foregroundStyle(Color.secondary)
             } label: {
-                Label { Text("Transit Data").foregroundStyle(Color.primary) } icon: { Image(systemName: "antenna.radiowaves.left.and.right") }
+                Label("Transit Data", systemImage: "antenna.radiowaves.left.and.right").foregroundStyle(.tint)
             }
         }
         #if DEBUG

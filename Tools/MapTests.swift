@@ -1,8 +1,9 @@
 // Offline schematic smoke test (macOS, from the repository root):
 // Run with the other offline suites using bash Tools/check.sh.
-import Foundation
+import SwiftUI
 
 @main
+@MainActor
 struct MapTests {
     private static var failures: [String] = []
     private static var checks = 0
@@ -53,6 +54,8 @@ struct MapTests {
         checkSpacing(lines)
         checkProjection()
         checkStreets()
+        checkNames(lines)
+        checkFamilies(lines)
         print("\(checks) checks, \(failures.count) failures")
         // The same defect usually recurs in many selections; list it once.
         var seen = Set<String>()
@@ -200,6 +203,34 @@ struct MapTests {
                 expect(next < previous, "[projection] y is not monotone at \(lat), \(lon)")
                 previous = next
             }
+        }
+    }
+
+    // Zoomed in, every end and transfer has its name, on faded lines too.
+    private static func checkNames(_ lines: [Line]) {
+        let favorites = ["22", "24", "F", "J", "K", "L", "M", "N", "B-Y", "CT"]
+        var sets: [(ids: [String], quiet: Set<String>)] = [
+            (favorites, []), (favorites, ["24", "K", "L", "M", "N", "CT", "B-Y"]),
+        ]
+        sets += lines.filter { $0.mode != "bart" }.map { ([$0.id], []) }
+        for (ids, quiet) in sets {
+            let tracks = Schematic(lines: lines.filter { ids.contains($0.id) }).tracks
+            for step in 3...6 {
+                let scale = pow(1.3, CGFloat(step))
+                let plan = Drawing.Plan(Drawing.Style(tracks: tracks, places: [], quiet: quiet), scale: scale)
+                // Names are placed the first time the map is drawn.
+                _ = ImageRenderer(content: Canvas { context, _ in Drawing.base(&context, plan: plan, scale: scale) }.frame(width: 40, height: 40)).cgImage
+                expect(plan.unnamed.isEmpty, "[names] missing at \(fmt(scale)) with \(ids.joined(separator: ",")): \(plan.unnamed.joined(separator: ", "))")
+            }
+        }
+    }
+
+    // A bus and its Rapid run on exactly the same street until one of them turns off.
+    private static func checkFamilies(_ lines: [Line]) {
+        let tracks = Dictionary(uniqueKeysWithValues: Schematic(lines: lines).tracks.map { ($0.line.id, $0) })
+        for (local, rapid) in [("1", "1X"), ("5", "5R"), ("9", "9R"), ("14", "14R"), ("38", "38R"), ("8", "8BX")] {
+            guard let a = tracks[local], let b = tracks[rapid] else { return expect(false, "[family] missing \(local) or \(rapid)") }
+            expect(a.points.dropFirst().dropLast().allSatisfy { nearestPoint(to: $0, on: b.points).distance < 1 }, "[family] \(local) and \(rapid) are apart")
         }
     }
 

@@ -76,12 +76,22 @@ struct DepartureTests {
         }
         let timed = VehicleObservation(id: "timed", line: "J", lat: home.lat, lon: home.lon, destination: "", bearing: nil, timestamp: now,
                                        predictions: ["100": now, "101": now.addingTimeInterval(300)], directionIndex: 1)
-        let filled = Estimates.fill([timed, silent(home), silent(home, direction: nil)], lines: [j])
+        var travel = TravelTimes()
+        let filled = Estimates.fill([timed, silent(home), silent(home, direction: nil)], lines: [j], times: &travel)
         precondition(filled[0].estimates.isEmpty && filled[2].estimates.isEmpty, "Only a silent vehicle with a direction needs one")
         let expected = filled[1].estimates["101"]!.timeIntervalSince(now)
-        precondition(abs(expected - 300) < 1, "Move at the pace of the line's other vehicles")
+        precondition(abs(expected - 300) < 1, "Take as long as the line's other vehicles")
         precondition(times(j, [filled[1]], stop: next) == [filled[1].estimates["101"]!], "Departures use the estimate")
-        let late = Estimates.fill([silent(next)], lines: [j])[0]
+        let later = Estimates.fill([silent(home)], lines: [j], times: &travel)[0]
+        precondition(abs(later.estimates["101"]!.timeIntervalSince(now) - 300) < 1, "Remember times once nobody is there")
+        // The N runs fast in the subway, whatever the J does on the street.
+        var shared = TravelTimes()
+        let n = line("N", [home, next, market])
+        let fast = VehicleObservation(id: "fast", line: "N", lat: home.lat, lon: home.lon, destination: "", bearing: nil, timestamp: now,
+                                      predictions: ["10101": now, "10102": now.addingTimeInterval(120)], directionIndex: 1)
+        let through = Estimates.fill([timed, fast, silent(home)], lines: [j, n], times: &shared)[2]
+        precondition(abs(through.estimates["102"]!.timeIntervalSince(through.estimates["101"]!) - 120) < 1, "Lines share travel times")
+        let late = Estimates.fill([silent(next)], lines: [j], times: &travel)[0]
         precondition(late.estimates["100"] == nil && late.estimates["102"]! > now, "Stops behind it get none")
     }
 

@@ -19,13 +19,19 @@ struct LineRow: View {
                     Text(title)
                         .lineLimit(1)
                     if let departures {
+                        let inbound = departures.branches(inbound: true, after: now), outbound = departures.branches(inbound: false, after: now)
                         Group {
-                            ForEach(departures.branches(inbound: true, after: now), content: times)
-                            ForEach(departures.branches(inbound: false, after: now), content: times)
+                            ForEach(inbound, content: times)
+                            // Several places each way need telling apart.
+                            if inbound.count + outbound.count > 2, !inbound.isEmpty, !outbound.isEmpty { Divider().padding(.vertical, 2) }
+                            ForEach(outbound, content: times)
                         }
                         .font(.subheadline)
                         .monospacedDigit()
                         .lineLimit(1)
+                        // Digits can get stuck halfway through a change.
+                        .contentTransition(.identity)
+                        .transaction { $0.animation = nil }
                     }
                 }
             }
@@ -144,6 +150,7 @@ struct NearbyStrip: View {
         .monospacedDigit()
         .contentTransition(.numericText())
         .frame(height: Self.timeHeight)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(spoken), \(minutes.map(spokenMinutes) ?? "no times")")
     }
 }

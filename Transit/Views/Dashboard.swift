@@ -23,7 +23,7 @@ struct Dashboard: View {
     init(model: TransitModel, locator: Locator) {
         self.model = model
         self.locator = locator
-        _live = State(initialValue: LiveTransit(tracks: model.tracks, preview: model.preview))
+        _live = State(initialValue: LiveTransit(tracks: model.tracks, lines: model.lines, preview: model.preview))
         let args = ProcessInfo.processInfo.arguments
         let wanted = args.firstIndex(of: "-select").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         _selectedLine = State(initialValue: wanted.flatMap { Self.trackID($0, model: model) })
@@ -63,7 +63,9 @@ struct Dashboard: View {
                     demo: live.demo,
                     selectedLine: $selectedLine,
                     move: move,
-                    insets: insets
+                    insets: insets,
+                    opens: true,
+                    locating: locator.expectsFix
                 )
                 .id(model.selection.sorted().joined(separator: ","))
                 .ignoresSafeArea()

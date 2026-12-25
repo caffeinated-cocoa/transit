@@ -61,7 +61,7 @@ struct Schematic {
 
         func marketStops(_ id: String, through lastX: CGFloat) -> [MapStop] {
             let stations: [(String, CGFloat)] = [
-                ("Embarcadero", 507.5), ("Montgomery", 482.5), ("Powell", 457.5),
+                ("Embarcadero", 522), ("Montgomery", 490), ("Powell", 457.5),
                 ("Civic Center", 432.5), ("Van Ness", 405), ("Church", 356), ("Castro", 280),
             ]
             return stations.filter { $0.1 >= lastX }.map { name, x in
@@ -151,7 +151,7 @@ struct Schematic {
                     stop("Pier 39", 428, 90),
                     stop("Pier 27", 502, 111, .local),
                     stop("Broadway", 521.7, 132.7, .local),
-                    stop("Ferry Building", c.market(id, crossingX: 515), .local),
+                    stop("Ferry Building", c.market(id, crossingX: 522), .local),
                 ] + c.marketStops(id, through: 356) + [stop("Castro", c.market(id, at: 280), .terminal)]
             )
         case "J":
@@ -338,10 +338,10 @@ struct Schematic {
     private static func bart(_ c: Corridors) -> Drawing {
         // South of Bernal BART runs straight southwest, along x + y = 960. It and Caltrain
         // are the only lines drawn beyond the city.
-        let westOakland = point(672, c.market("BART", at: 507.5).y)
+        let westOakland = point(672, c.market("BART", at: 522).y)
         return Drawing(
             vertices: points([(518, 940), (518, 860), (376, 860), (250, 734), (250, 710), (400, 560)])
-                + [c.market("BART", crossingX: 400), c.market("BART", at: 507.5), westOakland],
+                + [c.market("BART", crossingX: 400), c.market("BART", at: 522), westOakland],
             stops: [
                 stop("Millbrae", 518, 940, .terminal),
                 stop("SFO", 518, 884, .transfer),
@@ -398,7 +398,7 @@ struct Schematic {
 }
 
 private enum Metro {
-    static let embarcadero = point(507.5, 202.5)
+    static let embarcadero = point(522, 188)
     static let nEast = Junction(from: embarcadero, via: point(540, 170), toward: point(552, 182))
     static let nWest = Junction(at: point(405, 305), via: point(390, 320), toward: point(296, 320))
     static let j = Junction(at: point(356, 354), via: point(345, 365), toward: point(345, 500))

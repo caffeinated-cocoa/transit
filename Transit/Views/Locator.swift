@@ -35,11 +35,21 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         manager.distanceFilter = 50
+        // Starts from where the phone last knew it was, so that the map needn't change once it opens.
+        if optedIn, authorized, let last = manager.location, -last.timestamp.timeIntervalSinceNow < 900, isInSanFrancisco(last.coordinate) {
+            point = Schematic.project(lat: last.coordinate.latitude, lon: last.coordinate.longitude)
+            coordinate = last.coordinate
+        }
     }
+
+    private var optedIn: Bool { UserDefaults.standard.bool(forKey: Self.optInKey) }
+
+    /// Whether the rider's position is on its way.
+    var expectsFix: Bool { enabled && coordinate == nil && optedIn && authorized && state != .unavailable }
 
     /// Picks up where the rider left off, without ever prompting.
     func resume() {
-        guard enabled, UserDefaults.standard.bool(forKey: Self.optInKey) else { return }
+        guard enabled, optedIn else { return }
         authorization = manager.authorizationStatus
         if authorized { locate() }
     }

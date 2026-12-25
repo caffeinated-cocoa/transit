@@ -2,9 +2,11 @@
 
 A personal transit map for iPhone. Open `Transit.xcodeproj` in Xcode 27 and run the **Transit** scheme. Choose your signing team for a physical phone. No third-party app dependencies or server setup.
 
-On first launch, pick lines or tap **Use example lines** for the 22, 24, F, J, K, L, M and N. Save to open the map. Pinch or double-tap to zoom, drag to explore and tap a vehicle for its direction. **Lines** lets you edit the map and save places. The location button is optional.
+On first launch, choose lines, then allow your location and add places if you like. The map opens on the whole city. Pinch or double-tap to zoom and drag to explore. The location button moves in to where you are.
 
-With location enabled, or a saved home, the map opens closer to you. The map-view button switches between the whole network and your area. Approaching vehicles stand out with contrasting bodies and route labels; other vehicles are quiet dots. Metro services share a compact neutral subway trunk, with colored branches. F and BART remain separate.
+Lines with a stop within a third of a mile stand out, and the rest fade. Tap a line, on the map or in **Nearby**, to see your closest stop and the next vehicle each way. **Nearby** lists departures from the closest stop on each line. Drag it up for **Edit Lines** and **Edit Places**.
+
+J, K, L, M and N share one line under Market Street, which changes to each line's color where that line leaves. A bus and its Rapid are one line while they run together. F and BART remain separate.
 
 ## Vehicle data
 
@@ -12,7 +14,7 @@ Without a key the app runs in **Demo**, with simulated vehicles. For live servic
 
 The app requests the Muni fleet directly from [511 Vehicle Monitoring](https://511.org/open-data/transit) while active, about once a minute (roughly 235 KB each time). Movement between observations is estimated from upcoming stop times.
 
-BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes; Muni slows to every 76 seconds alongside it to stay within the shared hourly limit. BART covers Daly City through Embarcadero, including 16th St Mission. Caltrain covers Bayshore through 4th & King.
+BART and Caltrain are placed between stations from their predicted station times, not GPS. BART comes from its public [GTFS Realtime feed](https://www.bart.gov/schedules/developers/gtfs-realtime) every 30 seconds and needs no key. Caltrain comes from 511 every five minutes; Muni slows to every 76 seconds alongside it to stay within the shared hourly limit. The map draws BART from Millbrae to West Oakland, and Caltrain from Millbrae to 4th & King.
 
 BART is one selectable SF corridor, showing all services on that segment rather than filtering by line color. Train positions are approximate; they are not GPS fixes.
 
@@ -29,6 +31,6 @@ xcrun simctl install 'iPhone 17' .build/Build/Products/Debug-iphonesimulator/Tra
 python3 Tools/gallery.py --device 'iPhone 17'
 ```
 
-The last two commands require a booted simulator. The gallery writes `Gallery/index.html`. Use launch arguments `-picker` or `-map 22,24,F,J,K,L,M,N` to preview without touching your saved map or using the live feed.
+The last two commands require a booted simulator. The gallery writes `Gallery/index.html`, which stays out of git, and shows `Gallery/demo.mp4` if there is one. Use launch arguments `-picker` or `-map 22,24,F,J,K,L,M,N` to preview without touching your saved map or using the live feed.
 
 The bundled data is sufficient to build. To refresh it, put the [Muni](https://www.sfmta.com/reports/gtfs-transit-data), [BART](https://www.bart.gov/schedules/developers/gtfs) and [Caltrain](https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip) GTFS ZIPs in `Data/Raw/` as `muni.zip`, `bart.zip` and `caltrain.zip`. Run `python3 Tools/compile.py` and review the gallery before adopting changed route shapes. See `Transit/Resources/Notices.txt` for source information.

@@ -28,7 +28,7 @@ struct Drawing {
         /// The stations worth naming when the whole network is in view.
         static let anchorNames: Set<String> = [
             "Embarcadero", "Powell", "Castro", "16th & Mission", "Balboa Park", "West Portal",
-            "Ocean Beach", "SF Zoo", "Fisherman’s Wharf", "Marina", "Daly City", "4th & King",
+            "Ocean Beach", "SF Zoo", "Fisherman’s Wharf", "Marina", "Daly City", "4th & King", "Millbrae",
         ]
         static let anchorDistricts: Set<String> = ["RICHMOND", "SUNSET", "MISSION", "SOMA"]
     }
@@ -39,7 +39,16 @@ struct Drawing {
         let places: [Place]
         var selected: String?
         var quiet: Set<String> = []
+        /// Where the rider would board the selected line.
+        var riderStop: RiderStop?
         var dark = false
+    }
+
+    struct RiderStop: Equatable {
+        let name: String
+        let point: CGPoint
+        /// Roughly where the rider is, which the name keeps clear of.
+        var rider: CGPoint?
     }
 
     /// Names, badges and symbols placed once for the whole map. Every tile draws from
@@ -48,6 +57,10 @@ struct Drawing {
         fileprivate struct Mark: Sendable {
             let bounds: CGRect
             var isName = false
+            /// The station it names, for tests.
+            var station: String?
+            /// Names the rider's own stop, which nothing should cover.
+            var isRiderStop = false
             let draw: @Sendable (GraphicsContext) -> Void
         }
 
@@ -57,12 +70,24 @@ struct Drawing {
         /// Lines running side by side where they share a street.
         fileprivate let ribbons: [String: Ribbon]
         fileprivate let stations: [Station]
+        /// Where faded lines end and meet others, drawn as faintly as they are.
+        fileprivate let faintStations: [Station]
         /// Measuring text needs a graphics context, so the first tile to draw fills this in.
         fileprivate let marks = Mutex<[Mark]?>(nil)
 
         /// Where names and badges are, once the first tile has drawn.
         var names: [CGRect] {
             marks.withLockIfAvailable { $0?.filter(\.isName).map(\.bounds) ?? [] } ?? []
+        }
+        /// The rider's stop and its name.
+        var riderStop: [CGRect] {
+            marks.withLockIfAvailable { $0?.filter(\.isRiderStop).map(\.bounds) ?? [] } ?? []
+        }
+        /// Every end and transfer that should have a name at this zoom but hasn't, for tests.
+        var unnamed: [String] {
+            let shown = Set(marks.withLock { $0?.compactMap(\.station) ?? [] })
+            return (stations + faintStations).filter { $0.isNamed && ($0.isTerminal || $0.isTransfer) }.map(\.name)
+                .filter { !shown.contains($0) }
         }
 
         init(_ style: Style, scale: CGFloat) {
@@ -72,7 +97,16 @@ struct Drawing {
             ribbons = style.selected == nil ? Drawing.ribbons(on: style.tracks, branches: shared.branches, quiet: style.quiet) : [:]
             let focus = style.tracks.first { $0.line.id == style.selected }
             let loud = focus.map { [$0] } ?? style.tracks.filter { !style.quiet.contains($0.line.id) }
+            // The rider's stop takes the place of the one drawn there.
             stations = Drawing.stations(on: loud).flatMap(Drawing.separated)
+                .filter { station in focus == nil || style.riderStop.map { distance($0.point, station.center) > 5 } ?? true }
+            let named = Set(stations.map(\.name))
+            faintStations = focus != nil ? [] : Drawing.stations(on: style.tracks.filter { style.quiet.contains($0.line.id) })
+                .flatMap(Drawing.separated).filter { $0.isTerminal || $0.isTransfer }.map { station in
+                    var station = station
+                    if named.contains(station.name) { station.isNamed = false }
+                    return station
+                }
         }
     }
 
@@ -91,6 +125,9 @@ struct Drawing {
         }
         for mark in marks where mark.bounds.intersects(visible) { mark.draw(context) }
     }
+
+    /// How strongly lines out of walking distance show.
+    private static let faintness = 0.42
 
     /// A station whose stops are too small to show at every zoom.
     private static func isMinor(_ station: Station, buses: Set<String>) -> Bool {
@@ -114,7 +151,7 @@ struct Drawing {
         func drawNetwork(_ layer: inout GraphicsContext) {
             if !hushed.isEmpty {
                 var faint = layer
-                faint.opacity *= 0.5
+                faint.opacity *= faintness
                 faint.drawLayer { under in
                     let style = StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round)
                     for corridor in shared.corridors where isQuiet(corridor) {
@@ -191,6 +228,15 @@ struct Drawing {
                 drawStation(station, in: layer, ink: ink)
             }
         }
+        var faint = context
+        faint.opacity = faintness + 0.1
+        for station in plan.faintStations where station.isTerminal || fine > 0 { drawStation(station, in: faint, ink: ink) }
+        if let focus, let stop = style.riderStop {
+            // A target in the line's color, larger than any other stop.
+            for (diameter, color) in [(15.5, ink.land), (13, routeColor(focus.line, in: context, dark: dark)), (6.8, ink.stop)] {
+                context.fill(Path(ellipseIn: circle(stop.point, diameter: diameter)), with: .color(color))
+            }
+        }
     }
 
     private static func layoutMarks(_ plan: Plan, in context: GraphicsContext) -> [Plan.Mark] {
@@ -222,7 +268,7 @@ struct Drawing {
                 // Placed after the nearby lines' badges and drawn faintly.
                 for i in badges.indices {
                     badges[i].faded = true
-                    badges[i].priority = 52
+                    badges[i].priority = min(badges[i].priority, 67)
                 }
             }
             captions += badges
@@ -244,17 +290,49 @@ struct Drawing {
             reserved.insert(footprint.insetBy(dx: -0.7, dy: -0.7))
             let wanted: Bool
             switch detail {
-            case .overview: wanted = focus != nil ? major : Detail.anchorNames.contains(station.name)
+            case .overview: wanted = focus != nil ? major : station.isTerminal || Detail.anchorNames.contains(station.name)
             case .rider: wanted = focus != nil || major || station.isShared && !station.isLocal
             case .close: wanted = true
             }
             guard wanted, station.isNamed, !sights.contains(station.name) else { continue }
             let lines = Set(station.members.map(\.line))
             stations[index].label = shortName(station.name, on: lines.count == 1 ? lines.first : nil)
-            if let caption = stationCaption(stations[index], footprint: footprint, unit: unit, ink: ink) {
+            if var caption = stationCaption(stations[index], footprint: footprint, unit: unit, ink: ink) {
+                // A station with several markers may have its name beside any of them.
+                for other in stations + plan.faintStations where !other.isNamed && other.name == station.name {
+                    let size = drawStation(other, in: unseen, ink: ink).size
+                    caption.alternates += [1, 2, 4].map { Spot(point: other.center, alignments: caption.alignments, gap: caption.gap * $0, anchor: size) }
+                }
                 captions.append(caption)
                 named.insert(station.name.lowercased())
             }
+        }
+        for station in plan.faintStations {
+            let footprint = drawStation(station, in: { var unseen = context; unseen.opacity = 0; return unseen }(), ink: ink)
+            guard station.isTerminal || detail == .close else { continue }
+            reserved.insert(footprint.insetBy(dx: -0.7, dy: -0.7))
+            guard station.isNamed, !sights.contains(station.name) else { continue }
+            var faint = station
+            let lines = Set(station.members.map(\.line))
+            faint.label = shortName(station.name, on: lines.count == 1 ? lines.first : nil)
+            if var caption = stationCaption(faint, footprint: footprint, unit: unit, ink: ink) {
+                caption.faded = true
+                caption.priority = station.isTerminal ? 68 : 58
+                captions.append(caption)
+                named.insert(station.name.lowercased())
+            }
+        }
+        if focus != nil, let stop = style.riderStop {
+            let area = circle(stop.point, diameter: 15.5)
+            reserved.insert(area)
+            if let rider = stop.rider { reserved.insert(circle(rider, diameter: 34 / plan.scale)) }
+            marks.append(.init(bounds: area, isRiderStop: true) { _ in })
+            captions.append(Caption(
+                text: captionText(stop.name, size: 11.5 * unit, weight: .bold, color: ink.land),
+                point: stop.point, priority: 140, gap: 4 * unit, alignments: [.east, .west, .north, .south, .northEast, .southEast, .northWest, .southWest],
+                pill: ink.type, margin: CGSize(width: 5 * unit, height: 2.5 * unit), anchorSize: area.size,
+                alternates: [10, 18, 28].map { Spot(point: stop.point, alignments: Caption.Alignment.allCases.filter { $0 != .center }, gap: $0 * unit) }, required: true, isRiderStop: true
+            ))
         }
 
         // A place is named once: a station's name stands in for the district or sight.
@@ -268,7 +346,7 @@ struct Drawing {
             guard point.x.isFinite, point.y.isFinite else { continue }
             if isProminent(place) {
                 // Names keep clear of these signs, whatever they cover.
-                let side = 25 * unit, stem = 6 * unit
+                let side = 25 * unit, stem = 15 * unit
                 let above = CGRect(x: point.x - side / 2, y: point.y - stem - side, width: side, height: side)
                 let below = above.offsetBy(dx: 0, dy: side + 2 * stem)
                 // Hang the sign wherever it hides less, and never over the other one.
@@ -351,7 +429,7 @@ struct Drawing {
                     text: captionText(landmark.name, size: 8 * unit, weight: .medium, color: ink.sight(landmark.icon)),
                     point: landmark.point, priority: 54, gap: (landmark.icon == nil ? 1 : 2.2) * unit,
                     alignments: landmark.icon == nil ? [.center, .south, .north] : landmark.beside ? [.east] : [.south, .east, .west, .north],
-                    anchorSize: symbol, symbol: mark
+                    anchorSize: symbol, station: landmark.name, symbol: mark
                 ))
             }
         }
@@ -367,9 +445,9 @@ struct Drawing {
         }
         marks += laid.placements.compactMap(\.symbol)
         marks += laid.placements.map { placement in
-            .init(bounds: placement.rect, isName: true) { context in
+            .init(bounds: placement.rect, isName: true, station: placement.station, isRiderStop: placement.isRiderStop) { context in
                 var target = context
-                if placement.faded { target.opacity = 0.65 }
+                if placement.faded { target.opacity = 0.58 }
                 if let color = placement.pill {
                     target.fill(rounded(placement.rect, radius: 3.6 * unit), with: .color(color))
                 }
@@ -685,7 +763,8 @@ struct Drawing {
         }
 
         let text: Text
-        var compact: Text?
+        /// Narrower versions, in the order to try them.
+        var compact: [Text] = []
         let point: CGPoint
         var priority: Int
         let gap: CGFloat
@@ -698,6 +777,9 @@ struct Drawing {
         /// Route badges may overlap a track rather than disappear.
         var required = false
         var faded = false
+        /// The station it names.
+        var station: String?
+        var isRiderStop = false
         /// A symbol that only appears along with its name.
         var symbol: Plan.Mark?
     }
@@ -706,6 +788,8 @@ struct Drawing {
         let point: CGPoint
         let alignments: [Caption.Alignment]
         let gap: CGFloat
+        /// The size of what is there, when it isn't the caption's own.
+        var anchor: CGSize?
     }
 
     private struct Sample {
@@ -719,6 +803,8 @@ struct Drawing {
         let center: CGPoint
         let pill: Color?
         let faded: Bool
+        let station: String?
+        let isRiderStop: Bool
         let symbol: Plan.Mark?
     }
 
@@ -966,12 +1052,14 @@ struct Drawing {
         return Caption(
             text: title(name),
             // Between close lines an intersection fits better on two rows, and a single name a little narrower.
-            compact: name.contains(" & ") ? title(name.replacingOccurrences(of: " & ", with: " &\n")) : title(name).fontWidth(Font.Width(-0.14)),
+            compact: name.contains(" & ") ? [title(name.replacingOccurrences(of: " & ", with: " &\n"))]
+                : [title(name).fontWidth(Font.Width(-0.14))] + (name.lastIndex(of: " ").map { [title(name.replacingCharacters(in: $0...$0, with: "\n"))] } ?? []),
             point: station.center, priority: priority, gap: (station.isTerminal ? 5.5 : 2.8) * unit, alignments: alignments,
             anchorSize: CGSize(width: halfWidth * 2, height: halfHeight * 2),
-            alternates: station.isTerminal
-                ? [9, 13].map { Spot(point: station.center, alignments: alignments, gap: CGFloat($0) * unit) }
-                : []
+            alternates: major
+                ? (station.isTerminal ? [6, 9, 13, 18, 24] : [6, 9, 13]).map { Spot(point: station.center, alignments: alignments, gap: CGFloat($0) * unit) }
+                : [],
+            station: station.name
         )
     }
 
@@ -1028,6 +1116,8 @@ struct Drawing {
         for piece in pieces {
             for sample in piece.samples { cells[Cell(x: Int(floor(sample.point.x / 3)), y: Int(floor(sample.point.y / 3))), default: []].append((piece.track, sample)) }
         }
+        // A bus and its Rapid or express are one line for as long as they run together.
+        let families = tracks.map { track in track.line.mode == "bus" && track.line.id.first!.isNumber ? String(track.line.id.prefix(while: \.isNumber)) : track.line.id }
         var result: [String: Ribbon] = [:], sharing: Set<Int> = []
         for (index, list) in pieces where list.count > 1 {
             var place: [CGFloat] = [], width: [CGFloat] = [], clear: [CGFloat] = [], leading: [Int: CGFloat] = [:], merged: Set<Int> = []
@@ -1044,16 +1134,18 @@ struct Drawing {
                         }
                     }
                 }
-                let lines = found.keys.sorted(), count = CGFloat(lines.count)
+                let everyone = found.keys.sorted(), family = everyone.filter { families[$0] == families[index] }
+                let lines = everyone.filter { line in !everyone.contains { $0 < line && families[$0] == families[line] } }, count = CGFloat(lines.count)
+                let lane = lines.firstIndex { families[$0] == families[index] }!
                 let onMarket = lines.count > 1 && abs(here.point.x + here.point.y - Grid.marketBuses) < 0.5
                 if onMarket { merged.insert(step) }
                 let total: CGFloat = lines.count == 1 ? 4.4 : onMarket ? 6.5 : min(3.2 * count, 9.6)
                 width.append(onMarket ? 4.4 : total / count)
-                place.append(onMarket ? 0 : (CGFloat(lines.firstIndex(of: index)!) - (count - 1) / 2) * total / count * found[lines[0]]!)
-                clear.append(lines.count == 1 ? 1 : 0)
+                place.append(onMarket ? 0 : (CGFloat(lane) - (count - 1) / 2) * total / count * found[lines[0]]!)
+                clear.append(lines.count == 1 && ranked.first(where: family.contains) == index ? 1 : 0)
+                if everyone.count > 1 { sharing.insert(index) }
                 if lines.count > 1 {
-                    sharing.insert(index)
-                    if ranked.first(where: lines.contains) == index { leading[step] = total + 2 }
+                    if ranked.first(where: everyone.contains) == index { leading[step] = total + 2 }
                 }
             }
             // The space beside a line closes before it reaches the others.
@@ -1144,6 +1236,28 @@ struct Drawing {
                 pill: color, margin: margin, alternates: Array(spots.dropFirst()), required: required
             )
         }
+        // One close to each end, which matter more than any other name but the ends' own.
+        let reach = 110 * unit
+        var ends: [Caption] = [], taken: [CGPoint] = []
+        for end in [samples[index].first, samples[index].last].compactMap({ $0?.point }) where taken.allSatisfy({ distance($0, end) > reach * 0.8 }) {
+            // Lines that end together in the subway are told apart where they leave it.
+            let close = own.indices.filter { distance(own[$0].point, end) < reach }.sorted { distance(own[$0].point, end) < distance(own[$1].point, end) }
+            guard !close.isEmpty else { continue }
+            var badge = caption(close, required: false)
+            badge.priority = 106
+            ends.append(badge)
+            taken.append(end)
+        }
+        if !ends.isEmpty {
+            // More along the way, once the map is large enough.
+            var middle: [Int] = []
+            while middle.count < 3, let next = ranked.first(where: { candidate in
+                scores[candidate] > 16 && (taken + middle.map { own[$0].point }).allSatisfy { distance($0, own[candidate].point) > spacing }
+            }) { middle.append(next) }
+            return ends + middle.map { position in
+                caption(ranked.filter { distance(own[$0].point, own[position].point) < spacing / 4 }, required: false)
+            }
+        }
         var chosen = [ranked[0]]
         while chosen.count < 4, let next = ranked.first(where: { candidate in
             scores[candidate] > 16 && chosen.allSatisfy { distance(own[$0].point, own[candidate].point) > spacing }
@@ -1192,10 +1306,14 @@ struct Drawing {
         let edge = sign.midY < point.y ? sign.maxY : sign.minY
         let inward = (sign.midY - edge) / 4
         var shape = rounded(sign, radius: 7 * unit)
-        shape = shape.union(path([CGPoint(x: point.x - 5 * unit, y: edge), point, CGPoint(x: point.x + 5 * unit, y: edge),
+        // Its tip stops short, leaving room for the rider's dot, and a small dot marks the spot.
+        let tip = CGPoint(x: point.x, y: edge + (point.y - edge) * 0.4)
+        shape = shape.union(path([CGPoint(x: point.x - 5 * unit, y: edge), tip, CGPoint(x: point.x + 5 * unit, y: edge),
                                   CGPoint(x: point.x + 5 * unit, y: edge + inward), CGPoint(x: point.x - 5 * unit, y: edge + inward)], closed: true))
         context.stroke(shape, with: .color(ink.land), style: StrokeStyle(lineWidth: 6 * unit, lineJoin: .round))
         context.fill(shape, with: .color(ink.sign))
+        context.fill(Path(ellipseIn: circle(point, diameter: 8.5 * unit)), with: .color(ink.land))
+        context.fill(Path(ellipseIn: circle(point, diameter: 5.5 * unit)), with: .color(ink.sign))
         drawSymbol(icon, at: CGPoint(x: sign.midX, y: sign.midY), size: 12.5 * unit, color: .white, in: context)
     }
 
@@ -1252,10 +1370,15 @@ struct Drawing {
             )
             let spots = [Spot(point: caption.point, alignments: caption.alignments, gap: caption.gap)] + caption.alternates
 
-            func place(avoidingTracks: Bool) -> Bool {
+            func place(avoidingTracks: Bool, slid: CGFloat = 0) -> Bool {
                 for spot in spots where visible.insetBy(dx: -12 * unit, dy: -12 * unit).contains(spot.point) {
                     for alignment in spot.alignments {
-                        let center = labelCenter(caption, at: spot, size: size, alignment: alignment)
+                        var center = labelCenter(caption, at: spot, size: size, alignment: alignment)
+                        if slid != 0 {
+                            // Above or below, a name needn't be centered.
+                            guard alignment == .north || alignment == .south else { continue }
+                            center.x += slid * size.width
+                        }
                         let rect = CGRect(
                             x: center.x - size.width / 2, y: center.y - size.height / 2,
                             width: size.width, height: size.height
@@ -1265,7 +1388,7 @@ struct Drawing {
                               !avoidingTracks || !terrain.intersects(rect.insetBy(dx: -0.6 * unit, dy: -0.35 * unit))
                         else { continue }
                         reserved.insert(rect.insetBy(dx: -2.35 * unit, dy: -1.2 * unit))
-                        placements.append(Placement(text: text, rect: rect, center: center, pill: caption.pill, faded: caption.faded, symbol: caption.symbol))
+                        placements.append(Placement(text: text, rect: rect, center: center, pill: caption.pill, faded: caption.faded, station: caption.station, isRiderStop: caption.isRiderStop, symbol: caption.symbol))
                         return true
                     }
                 }
@@ -1273,11 +1396,13 @@ struct Drawing {
             }
 
             var fitted = place(avoidingTracks: true)
-            if !fitted, let compact = caption.compact {
+            func slide() -> Bool { !caption.compact.isEmpty && [-0.3, 0.3, -0.45, 0.45].contains { place(avoidingTracks: true, slid: $0) } }
+            if !fitted { fitted = slide() }
+            for compact in caption.compact where !fitted {
                 text = compact
                 measured = context.resolve(text).measure(in: CGSize(width: 300, height: 40))
                 size = CGSize(width: ceil(measured.width), height: ceil(measured.height))
-                fitted = place(avoidingTracks: true)
+                fitted = place(avoidingTracks: true) || slide()
             }
             if !fitted, caption.required { _ = place(avoidingTracks: false) }
         }
@@ -1288,8 +1413,9 @@ struct Drawing {
         _ caption: Caption, at spot: Spot, size: CGSize, alignment: Caption.Alignment
     ) -> CGPoint {
         let point = spot.point
-        let x = (size.width + caption.anchorSize.width) / 2 + spot.gap
-        let y = (size.height + caption.anchorSize.height) / 2 + spot.gap
+        let anchor = spot.anchor ?? caption.anchorSize
+        let x = (size.width + anchor.width) / 2 + spot.gap
+        let y = (size.height + anchor.height) / 2 + spot.gap
         let corner = spot.gap * 0.35
         switch alignment {
         case .east: return offset(point, x, 0)
@@ -1312,10 +1438,21 @@ extension Path {
 
 // MARK: - Assembly
 
-/// The map putting itself together, for the first launch.
+/// The map putting itself together.
 extension Drawing {
-    /// Seconds until everything is in place.
-    static let assemblyTime = 3.7
+    /// When each step starts and how long it takes, in seconds.
+    struct Pace {
+        let outline, color, streets, lines: (start: Double, length: Double)
+        /// `spread` is how much later the farthest names and symbols come than the middle ones.
+        let marks: (start: Double, spread: Double, length: Double)
+        /// Seconds until everything is in place.
+        var total: Double { marks.start + marks.spread * 1.1 + marks.length }
+
+        /// The first launch. Lines stay out of it, since those are the rider's to choose.
+        static let first = Pace(outline: (0, 1.4), color: (1.1, 0.8), streets: (1.5, 0.9), lines: (0, 0), marks: (2.1, 1.1, 0.4))
+        /// Every launch after that, with the rider's lines.
+        static let usual = Pace(outline: (0, 0.24), color: (0.08, 0.2), streets: (0.1, 0.28), lines: (0.16, 0.4), marks: (0.24, 0.2, 0.2))
+    }
 
     /// The shores near the city as open strokes, without the far edges that only close their shapes.
     private static let outlines: [Path] = {
@@ -1326,16 +1463,16 @@ extension Drawing {
     }()
 
     /// Draws the city as it stands `time` seconds in: shoreline, color, streets, then its neighborhoods and sights.
-    /// Lines stay out of it, since those are the rider's to choose.
-    static func assemble(_ context: inout GraphicsContext, plan: Plan, time: Double) {
+    /// The rider's lines, if any, run from one end to the other along the way.
+    static func assemble(_ context: inout GraphicsContext, plan: Plan, pace: Pace, time: Double) {
         /// How far along a step is, easing in and out.
-        func progress(_ start: Double, _ length: Double) -> Double {
-            let t = min(1, max(0, (time - start) / length))
+        func progress(_ step: (start: Double, length: Double)) -> Double {
+            let t = min(1, max(0, (time - step.start) / step.length))
             return t * t * (3 - 2 * t)
         }
         /// Grows from nothing around a point, a little past full size and back.
         func pop(_ center: CGPoint, at start: Double, _ draw: (GraphicsContext) -> Void) {
-            let t = min(1, max(0, (time - start) / 0.4))
+            let t = min(1, max(0, (time - start) / pace.marks.length))
             guard t > 0 else { return }
             guard t < 1 else { return draw(context) }
             let size = 1 + 2.7 * pow(t - 1, 3) + 1.7 * pow(t - 1, 2)
@@ -1357,7 +1494,7 @@ extension Drawing {
         }
         context.fill(Path(visible), with: .color(ink.land))
 
-        let color = progress(1.1, 0.8)
+        let color = progress(pace.color)
         if color > 0 {
             var layer = context
             layer.opacity = color
@@ -1367,13 +1504,13 @@ extension Drawing {
             }
         }
         if color < 1 {
-            let trace = progress(0, 1.4)
+            let trace = progress(pace.outline)
             for outline in outlines {
                 context.stroke(outline.trimmedPath(from: 0, to: trace), with: .color(ink.geographic.opacity(1 - color)),
                                style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
             }
         }
-        let streets = progress(1.5, 0.9)
+        let streets = progress(pace.streets)
         if streets > 0 {
             for street in Schematic.streets where street.major {
                 context.stroke(path(street.points).trimmedPath(from: 0, to: streets), with: .color(ink.street),
@@ -1381,12 +1518,27 @@ extension Drawing {
             }
         }
 
+        let tracks = plan.style.tracks, run = tracks.isEmpty ? 0 : progress(pace.lines)
+        if run > 0 {
+            var layer = context
+            if run < 1 {
+                // Uncovers the finished map along each line, which keeps shared streets and colors right.
+                layer.clipToLayer { mask in
+                    for track in tracks {
+                        mask.stroke(path(track.points).trimmedPath(from: 0, to: run), with: .color(.black),
+                                    style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                    }
+                }
+            }
+            drawShapes(&layer, plan: plan, scale: plan.scale, visible: visible)
+        }
+
         // The rest ripples out from the middle of the city.
         let middle = point(380, 360)
         func ripple(_ spot: CGPoint) -> Double { min(1, distance(spot, middle) / 420) }
         for mark in marks where mark.bounds.intersects(visible) {
             let center = point(mark.bounds.midX, mark.bounds.midY)
-            pop(center, at: 2.1 + ripple(center) * 1.1 + (mark.isName ? 0.12 : 0)) { mark.draw($0) }
+            pop(center, at: pace.marks.start + (ripple(center) + (mark.isName ? 0.1 : 0)) * pace.marks.spread) { mark.draw($0) }
         }
     }
 }

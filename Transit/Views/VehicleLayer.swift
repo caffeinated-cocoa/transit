@@ -26,7 +26,7 @@ final class VehicleLayer: UIView {
     private var views: [String: VehicleView] = [:]
     func mapMoved() { dot.rest() }
 
-    private let dot = LocationDot(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
+    private let dot = LocationDot(frame: CGRect(x: 0, y: 0, width: 27, height: 27))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -38,7 +38,7 @@ final class VehicleLayer: UIView {
 
     /// Vehicles are small dots riding in their line, so the map stays readable.
     /// With a line in focus, its closest ones grow a symbol and minutes.
-    func show(_ markers: [Marker], focused: Bool, names: [CGRect], visible: CGRect) {
+    func show(_ markers: [Marker], focused: Bool, names: [CGRect], stop: [CGRect], visible: CGRect) {
         var gone = views
         for marker in markers {
             let look = VehicleView.Look(line: marker.line.id, large: focused && marker.isNext, dark: dark)
@@ -63,23 +63,24 @@ final class VehicleLayer: UIView {
             views[id] = nil
             view.leave()
         }
-        label(focused ? markers.filter (\.isNext) : [], names: names, visible: visible)
+        label(focused ? markers.filter (\.isNext) : [], names: names, stop: stop, visible: visible)
     }
 
-    private func label(_ markers: [Marker], names: [CGRect], visible: CGRect) {
+    private func label(_ markers: [Marker], names: [CGRect], stop: [CGRect], visible: CGRect) {
         let labelled = Set(markers.map(\.id))
         for (id, view) in views where !labelled.contains(id) { view.caption = nil }
-        // The rider's dot is drawn on top, so it counts as a bubble.
-        let reach = 13 / scale
+        // The rider's dot and stop stay in view, so they count as bubbles.
+        let reach = 16 / scale
         var taken = location.map { [CGRect(x: $0.x - reach, y: $0.y - reach, width: reach * 2, height: reach * 2)] } ?? []
+        taken += stop
         for marker in markers {
             guard let view = views[marker.id] else { continue }
             view.caption = (marker.line.shortDestination(inbound: marker.inbound), marker.minutes.map { $0 < 1 ? "<1 min" : "\($0) min" })
-            let half = 14 / scale
+            let half = 18 / scale
             let others = markers.filter { $0.id != marker.id }.map {
                 CGRect(x: $0.point.x - half, y: $0.point.y - half, width: half * 2, height: half * 2)
             }
-            view.avoid(names + others, bubbles: taken, within: visible, at: marker.point, scale: scale)
+            view.avoid(names, vehicles: others, bubbles: taken, within: visible, at: marker.point, scale: scale)
             taken.append(view.bubbleArea(at: marker.point, scale: scale))
         }
     }
@@ -107,7 +108,7 @@ private final class VehicleView: UIView {
     /// dot as the whole city comes into view.
     var zoom: CGFloat = 1 {
         didSet {
-            let size = look.large ? 1 : min(1, max(0.42, 0.42 + (zoom - 0.7) * 0.9))
+            let size = look.large ? 1 : min(1, max(0.45, 0.45 + (zoom - 0.7) * 0.9))
             transform = CGAffineTransform(scaleX: size / zoom, y: size / zoom)
             let plain = size < 0.65
             guard pointer.isHidden != plain else { return }
@@ -148,18 +149,18 @@ private final class VehicleView: UIView {
         let color = Self.color(line, dark: look.dark)
         addSubview(body)
         body.layer.addSublayer(shape)
-        shape.fillColor = color.cgColor
+        shape.fillColor = Self.standout(color, dark: look.dark).cgColor
         shape.lineJoin = .round
         shape.strokeColor = (look.dark ? UIColor(white: 0.1, alpha: 1) : .white).cgColor
-        shape.lineWidth = 2
-        shape.shadowOpacity = look.dark ? 0.5 : 0.25
-        shape.shadowRadius = 1.5
-        shape.shadowOffset = .zero
+        shape.lineWidth = 2.2
+        shape.shadowOpacity = look.dark ? 0.7 : 0.4
+        shape.shadowRadius = 2.5
+        shape.shadowOffset = CGSize(width: 0, height: 1)
         guard look.large else {
             drawDot(color)
             return
         }
-        let radius: CGFloat = 9.5
+        let radius: CGFloat = 13.5
         let path = UIBezierPath(arcCenter: .zero, radius: radius, startAngle: 0.7, endAngle: -0.7, clockwise: true)
         path.addLine(to: CGPoint(x: radius * 1.5, y: 0))
         path.close()
@@ -168,8 +169,8 @@ private final class VehicleView: UIView {
 
         let name = line.id == "F" ? "cablecar.fill" : line.mode == "bus" ? "bus.fill"
             : line.mode == "bart" || line.mode == "train" ? "tram.fill" : "lightrail.fill"
-        let symbol = UIImageView(image: UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)))
-        symbol.tintColor = Self.ink(on: color)
+        let symbol = UIImageView(image: UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)))
+        symbol.tintColor = Self.ink(on: Self.standout(color, dark: look.dark))
         symbol.sizeToFit()
         symbol.center = .zero
         body.addSubview(symbol)
@@ -188,12 +189,12 @@ private final class VehicleView: UIView {
     }
 
     private func center(on side: Side) -> CGPoint {
-        let across = bubble.bounds.width / 2 + 18
+        let across = bubble.bounds.width / 2 + 23
         return switch side {
-        case .above: CGPoint(x: 0, y: -32)
-        case .below: CGPoint(x: 0, y: 32)
-        case .farAbove: CGPoint(x: 0, y: -64)
-        case .farBelow: CGPoint(x: 0, y: 64)
+        case .above: CGPoint(x: 0, y: -38)
+        case .below: CGPoint(x: 0, y: 38)
+        case .farAbove: CGPoint(x: 0, y: -72)
+        case .farBelow: CGPoint(x: 0, y: 72)
         case .right: CGPoint(x: across, y: 0)
         case .left: CGPoint(x: -across, y: 0)
         }
@@ -208,12 +209,12 @@ private final class VehicleView: UIView {
                       width: size.width / scale, height: size.height / scale)
     }
 
-    /// Moves the bubble to a side that is on screen and covers no other bubble, name or the rider, staying put while it can.
-    func avoid(_ names: [CGRect], bubbles: [CGRect], within visible: CGRect, at point: CGPoint, scale: CGFloat) {
+    /// Moves the bubble to a side that is on screen and covers no other bubble, vehicle, name or the rider, staying put while it can.
+    func avoid(_ names: [CGRect], vehicles: [CGRect], bubbles: [CGRect], within visible: CGRect, at point: CGPoint, scale: CGFloat) {
         func cost(_ side: Side) -> Int {
             let area = area(on: side, at: point, scale: scale)
             // Far from its vehicle is worth it only to clear another bubble.
-            return (side == .farAbove || side == .farBelow ? 3 : 0) + (bubbles.contains { $0.intersects(area) } ? 4 : 0) + (visible.contains(area) ? 0 : 2) + (names.contains { $0.intersects(area) } ? 1 : 0)
+            return (side == .farAbove || side == .farBelow ? 3 : 0) + (bubbles.contains { $0.intersects(area) } ? 7 : 0) + (visible.contains(area) ? 0 : 5) + (vehicles.contains { $0.intersects(area) } ? 4 : 0) + (names.contains { $0.intersects(area) } ? 1 : 0)
         }
         let current = cost(side)
         guard current > 0, let clear = Side.allCases.min(by: { cost($0) < cost($1) }), cost(clear) < current else { return }
@@ -223,15 +224,15 @@ private final class VehicleView: UIView {
 
     /// A dot with an arrow in it, a little wider than the line.
     private func drawDot(_ color: UIColor) {
-        let radius: CGFloat = 8.5
+        let radius: CGFloat = 9.8
         shape.path = CGPath(ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2), transform: nil)
         shape.shadowPath = shape.path
         let arrow = UIBezierPath()
-        arrow.move(to: CGPoint(x: 5.8, y: 0))
-        for (x, y) in [(-4, 4.5), (-1.8, 0), (-4, -4.5)] { arrow.addLine(to: CGPoint(x: x, y: y)) }
+        arrow.move(to: CGPoint(x: 6.7, y: 0))
+        for (x, y) in [(-4.6, 5.2), (-2.1, 0), (-4.6, -5.2)] { arrow.addLine(to: CGPoint(x: x, y: y)) }
         arrow.close()
         pointer.path = arrow.cgPath
-        pointer.fillColor = Self.ink(on: color).cgColor
+        pointer.fillColor = Self.ink(on: Self.standout(color, dark: look.dark)).cgColor
         shape.addSublayer(pointer)
     }
 
@@ -249,6 +250,14 @@ private final class VehicleView: UIView {
             self.body.alpha = 0
             self.bubble.isShown = false
         } completion: { _ in self.removeFromSuperview() }
+    }
+
+    /// A shade apart from the line it rides on: deeper on a light map, brighter on a dark one.
+    private static func standout(_ color: UIColor, dark: Bool) -> UIColor {
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return dark ? UIColor(red: r + (1 - r) * 0.3, green: g + (1 - g) * 0.3, blue: b + (1 - b) * 0.3, alpha: 1)
+            : UIColor(red: r * 0.78, green: g * 0.78, blue: b * 0.78, alpha: 1)
     }
 
     private static func color(_ line: Line, dark: Bool) -> UIColor {
@@ -305,7 +314,7 @@ private final class GlassBubble: UIVisualEffectView {
         label.attributedText = text
     }
 
-    var fittingSize: CGSize { CGSize(width: ceil(label.intrinsicContentSize.width) + 22, height: 28) }
+    var fittingSize: CGSize { CGSize(width: ceil(label.intrinsicContentSize.width) + 26, height: 30) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -321,7 +330,7 @@ private final class LocationDot: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         let halo = CALayer()
-        for (layer, inset) in [(ring, -6.0), (halo, -6), (dot, 3)] {
+        for (layer, inset) in [(ring, -7.0), (halo, -7), (dot, 3.5)] {
             layer.frame = bounds.insetBy(dx: inset, dy: inset)
             layer.cornerRadius = layer.frame.width / 2
             layer.backgroundColor = UIColor.systemBlue.cgColor
@@ -330,7 +339,7 @@ private final class LocationDot: UIView {
         ring.opacity = 0
         halo.opacity = 0.18
         dot.borderColor = UIColor.white.cgColor
-        dot.borderWidth = 2.5
+        dot.borderWidth = 3
         NotificationCenter.default.addObserver(self, selector: #selector(beat), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(beat), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
