@@ -54,7 +54,7 @@ internal class Preview(intent: Intent) {
     val demo = intent.getBooleanExtra("demo", false)
     val screen = if (demo) intent.getStringExtra("screen") else null
     val dark = if (!demo) null else when (intent.getStringExtra("theme")) { "dark" -> true; "light" -> false; else -> null }
-    val lines = intent.getStringExtra("lines")?.split(',')?.map { it.trim().uppercase() }?.toSet()
+    val lines = intent.getStringExtra("lines")?.split(',')?.map { it.trim().uppercase() }?.filter(String::isNotEmpty)?.toSet()
         ?: setOf("22", "24", "F", "J", "K", "L", "M", "N", "BART", "CT")
     val animated = demo && intent.getBooleanExtra("animate_demo", false)
     val opening = demo && intent.getBooleanExtra("opening", false)

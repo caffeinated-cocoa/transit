@@ -175,7 +175,7 @@ internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dar
     var fleet by remember { mutableStateOf(emptyFleet) }
     LaunchedEffect(tracks, realtime) {
         val previous = fleet
-        fleet = withContext(Dispatchers.Default) { Fleet(tracks, realtime, demo, preview.animated, demoStarted, previous) }
+        fleet = withContext(Dispatchers.Default) { Fleet(tracks, realtime, demo, preview.animated || (!preview.demo && !reduceMotion), demoStarted, previous) }
     }
     val actualLocation = if (preview.demo) preview.origin else current
     val home = places.firstOrNull { it.kind == "home" }?.geo
@@ -349,7 +349,7 @@ private fun Dashboard(
                 RoundButton("close", "Show All Lines", size = 36.dp) { onSelect(null, false) }
             }
         } else if (!seenTip) {
-            Row(Modifier.align(Alignment.TopCenter).padding(start = leading + 14.dp, end = 14.dp, top = top + 7.dp)
+            Row(Modifier.align(Alignment.TopCenter).padding(start = leading + 14.dp, end = 14.dp, top = top + if (demo) 38.dp else 7.dp)
                 .clip(glassShape).background(colors.glass).border(0.65.dp, colors.rim, glassShape)
                 .padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Glyph("info", colors.accent, Modifier.size(24.dp))
