@@ -1,5 +1,7 @@
 package com.local.transitsf
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -108,6 +111,7 @@ internal fun SearchField(
 @Composable
 internal fun LineChooser(
     data: MapData, terrain: MapTerrain, dark: Boolean, initial: Set<String>, editing: Boolean, demo: Boolean,
+    arrives: Boolean = false,
     onCancel: () -> Unit, onDone: (Set<String>) -> Unit,
 ) {
     val colors = LocalTransitColors.current
@@ -124,6 +128,9 @@ internal fun LineChooser(
     var settled by rememberSaveable { mutableStateOf(normal.isNotEmpty()) }
     var collapseAfterPick by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    // How far below the screen the sheet still is, as a fraction of its height.
+    val below = remember { Animatable(if (arrives && normal.isEmpty()) 1f else 0f) }
+    LaunchedEffect(Unit) { below.animateTo(0f, tween(650, delayMillis = 150, easing = FastOutSlowInEasing)) }
     val tracks = remember(data, picked) { data.shown(picked) }
     val choices = remember(query) { data.choices.filter { it.matches(query) } }
     val groups = remember(choices, query, yours) {
@@ -163,6 +170,7 @@ internal fun LineChooser(
         Column(Modifier.align(if (landscape) Alignment.BottomStart else Alignment.BottomCenter)
             .padding(horizontal = 8.dp, vertical = 7.dp)
             .then(if (landscape) Modifier.width(308.dp) else Modifier.fillMaxWidth())
+            .graphicsLayer { translationY = below.value * size.height }
             .height(height).clip(glassShape).background(if (expanded) colors.backdrop else colors.glass)
             .border(0.65.dp, colors.rim, glassShape)) {
             SheetHandle(expanded, onClick = { expanded = !expanded; if (!expanded) focus.clearFocus() },

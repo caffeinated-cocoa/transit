@@ -55,8 +55,8 @@ struct Schematic {
             return point(x + shift, 710 - x + shift)
         }
 
-        // Distance from BART's vertical run to the buses either side of it:
-        // the 49 runs on the west side and the 14 on the east, never crossing.
+        // Distance from BART's vertical run to the buses beside it: Van Ness comes down
+        // west of it, and Mission Street, with the 14 and 49, runs east.
         var missionGap: CGFloat { 20 }
 
         func marketStops(_ id: String, through lastX: CGFloat) -> [MapStop] {
@@ -273,18 +273,21 @@ struct Schematic {
     }
 
     private static func vanNess(corridors c: Corridors) -> Drawing {
-        let x = 400 - c.missionGap
+        let x = 400 - c.missionGap, mission = 400 + c.missionGap
+        // South of Bernal Mission runs southwest, along x + y = k, as the 14 does.
+        let k = 960 + 1.4 * c.missionGap
         // Ocean Avenue leaves Mission westward, ending beside the K at City College.
-        let ocean = point(934 - Grid.ocean, Grid.ocean)
+        let ocean = point(k - Grid.ocean, Grid.ocean)
         return Drawing(
-            vertices: [point(x, 125), point(x, 934 - x), ocean, point(280, Grid.ocean)],
+            // Off Van Ness and onto Mission below Market, to run beside the 14.
+            vertices: [point(x, 125), point(x, 345), point(mission, 385), point(mission, k - mission), ocean, point(280, Grid.ocean)],
             stops: [
                 stop("Van Ness & North Point", x, 125, .terminal),
                 stop("Van Ness & Union", x, Grid.union, .local),
                 stop("Van Ness & Sutter", x, 242, .local),
                 stop("Van Ness", x, 316),
-                stop("16th & Mission", x, Grid.sixteenth),
-                stop("24th & Mission", x, 520),
+                stop("16th & Mission", mission, Grid.sixteenth),
+                stop("24th & Mission", mission, 520),
                 stop("Ocean & Mission", ocean),
                 stop("City College", 280, Grid.ocean, .terminal),
             ]

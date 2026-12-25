@@ -5,6 +5,9 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -52,7 +55,35 @@ internal class Shape(points: List<Art>, closed: Boolean = false) {
     fun touches(visible: RectF) = RectF.intersects(bounds, visible)
 }
 
+/** When each step of the map putting itself together starts and how long it takes, in seconds. As on iPhone. */
+internal class Pace(
+    val outline: Pair<Float, Float>, val color: Pair<Float, Float>, val streets: Pair<Float, Float>,
+    val lines: Pair<Float, Float>, val marksStart: Float, val spread: Float, val length: Float,
+) {
+    val total get() = marksStart + spread * 1.1f + length
+    companion object {
+        /** The first launch, before there are lines. */
+        val first = Pace(0f to 1.4f, 1.1f to 0.8f, 1.5f to 0.9f, 0f to 0f, 2.1f, 1.1f, 0.4f)
+        /** Later launches, with the rider's lines. */
+        val usual = Pace(0f to 0.24f, 0.08f to 0.2f, 0.1f to 0.28f, 0.16f to 0.4f, 0.24f, 0.2f, 0.2f)
+    }
+}
+
 internal class MapTerrain(data: MapData) {
+    /** The shores near the city as open strokes, without the far edges that only close their shapes. */
+    val outlines: List<Path> = buildList {
+        for (shore in data.shores) {
+            val run = ArrayList<Art>()
+            fun end() {
+                if (run.size > 1) add(Shape(run).path)
+                run.clear()
+            }
+            for (point in shore + shore.first()) {
+                if (point.x in -200f..1000f && point.y in -300f..1100f) run.add(point) else end()
+            }
+            end()
+        }
+    }
     val shores = data.shores.map { Shape(it, true) }
     val parks = data.parks.map { Shape(it, true) }
     val regionalParks = data.regionalParks.map { Shape(it, true) }
@@ -101,62 +132,126 @@ internal class MapArtwork(
         }
     }
 
-    fun draw(canvas: Canvas, visible: RectF, scale: Float, opening: Float) {
-        canvas.drawColor(ink.water)
-        val terrainAlpha = (opening / 0.24f).coerceIn(0f, 1f)
-        val parkAlpha = ((opening - 0.12f) / 0.20f).coerceIn(0f, 1f)
-        val streetAlpha = ((opening - 0.23f) / 0.22f).coerceIn(0f, 1f)
-        val networkAlpha = ((opening - 0.32f) / 0.38f).coerceIn(0f, 1f)
-        val labelsAlpha = ((opening - 0.62f) / 0.27f).coerceIn(0f, 1f)
+    fun draw(canvas: Canvas, visible: RectF, scale: Float) {
         val fine = ((scale - 1.7f) / 0.4f).coerceIn(0f, 1f)
+        drawTerrain(canvas, visible)
+        for ((major, shape) in terrain.streets) if (shape.touches(visible) && (major || fine > 0f)) {
+            stroke(canvas, shape.path, ink.street, if (major) 3f else 2f, if (major) 1f else fine)
+        }
+        drawNetwork(canvas, visible, fine)
+        drawBridges(canvas, visible)
+        for (mark in marks(scale)) if (RectF.intersects(mark.bounds, visible)) mark.draw(canvas, paint, 1f)
+    }
+
+    /**
+     * The city as it stands `time` seconds in: shoreline, color, streets, then names and symbols from
+     * the middle outwards. The rider's lines, if any, run from one end to the other along the way.
+     */
+    fun assemble(canvas: Canvas, visible: RectF, labelScale: Float, pace: Pace, time: Float) {
+        fun progress(step: Pair<Float, Float>): Float {
+            if (step.second <= 0f) return 0f
+            val t = ((time - step.first) / step.second).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+        canvas.drawColor(ink.land)
+        val color = progress(pace.color)
+        if (color > 0f) {
+            val save = canvas.saveLayerAlpha(null, (color * 255).toInt())
+            drawTerrain(canvas, visible)
+            drawBridges(canvas, visible)
+            canvas.restoreToCount(save)
+        }
+        if (color < 1f) {
+            val trace = progress(pace.outline)
+            for (outline in terrain.outlines) stroke(canvas, trimmed(outline, trace), ink.geographic, 2.4f, 1f - color)
+        }
+        val streets = progress(pace.streets)
+        if (streets > 0f) for ((major, shape) in terrain.streets) if (major && shape.touches(visible)) {
+            stroke(canvas, trimmed(shape.path, streets), ink.street, 3f, 1f)
+        }
+        val run = if (layout.tracks.isEmpty()) 0f else progress(pace.lines)
+        if (run > 0f) {
+            val save = canvas.saveLayer(null, null)
+            drawNetwork(canvas, visible, 0f)
+            if (run < 1f) {
+                // Uncovers the finished map along each line, which keeps shared streets and colors right.
+                val mask = canvas.saveLayer(null, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+                for (track in layout.tracks) stroke(canvas, trimmed(Shape(track.path.points).path, run), Color.BLACK, 18f, 1f)
+                canvas.restoreToCount(mask)
+            }
+            canvas.restoreToCount(save)
+        }
+        for (mark in marks(labelScale)) {
+            if (!RectF.intersects(mark.bounds, visible)) continue
+            val x = mark.bounds.centerX()
+            val y = mark.bounds.centerY()
+            val ripple = (Art(x, y).distance(Art(380f, 360f)) / 420f).coerceAtMost(1f)
+            val t = ((time - pace.marksStart - ripple * pace.spread) / pace.length).coerceIn(0f, 1f)
+            if (t <= 0f) continue
+            // Grows from nothing, a little past full size and back.
+            val size = 1f + 2.7f * (t - 1f).pow(3) + 1.7f * (t - 1f).pow(2)
+            canvas.save()
+            canvas.scale(size.coerceAtLeast(0.01f), size.coerceAtLeast(0.01f), x, y)
+            mark.draw(canvas, paint, (t * 2.5f).coerceAtMost(1f))
+            canvas.restore()
+        }
+    }
+
+    private fun trimmed(path: Path, fraction: Float): Path {
+        val result = Path()
+        val measure = PathMeasure(path, false)
+        do measure.getSegment(0f, measure.length * fraction, result, true) while (measure.nextContour())
+        return result
+    }
+
+    private fun drawTerrain(canvas: Canvas, visible: RectF) {
+        canvas.drawColor(ink.water)
         for (shape in terrain.shores) if (shape.touches(visible)) {
-            fill(canvas, shape.path, ink.land, terrainAlpha)
-            stroke(canvas, shape.path, ink.shore, 1.1f, terrainAlpha)
+            fill(canvas, shape.path, ink.land, 1f)
+            stroke(canvas, shape.path, ink.shore, 1.1f, 1f)
         }
-        if (terrain.seam.touches(visible)) stroke(canvas, terrain.seam.path, ink.land, 4f, terrainAlpha)
+        if (terrain.seam.touches(visible)) stroke(canvas, terrain.seam.path, ink.land, 4f, 1f)
         for (shape in terrain.regionalParks) if (shape.touches(visible)) {
-            stroke(canvas, shape.path, ink.parkEdge, 3f, parkAlpha)
-            fill(canvas, shape.path, ink.park, parkAlpha)
+            stroke(canvas, shape.path, ink.parkEdge, 3f, 1f)
+            fill(canvas, shape.path, ink.park, 1f)
         }
-        for (shape in terrain.ridges) if (shape.touches(visible)) stroke(canvas, shape.path, ink.parkEdge, 9f, parkAlpha)
-        for (shape in terrain.parks) if (shape.touches(visible)) stroke(canvas, shape.path, ink.parkEdge, 3f, parkAlpha)
+        for (shape in terrain.ridges) if (shape.touches(visible)) stroke(canvas, shape.path, ink.parkEdge, 9f, 1f)
+        for (shape in terrain.parks) if (shape.touches(visible)) stroke(canvas, shape.path, ink.parkEdge, 3f, 1f)
         for (shape in terrain.parks) if (shape.touches(visible)) {
-            fill(canvas, shape.path, ink.park, parkAlpha)
-            stroke(canvas, shape.path, ink.park, 1.6f, parkAlpha)
+            fill(canvas, shape.path, ink.park, 1f)
+            stroke(canvas, shape.path, ink.park, 1.6f, 1f)
         }
         for (shape in terrain.lakes) if (shape.touches(visible)) {
-            fill(canvas, shape.path, ink.water, parkAlpha)
-            stroke(canvas, shape.path, ink.shore, 1.1f, parkAlpha)
+            fill(canvas, shape.path, ink.water, 1f)
+            stroke(canvas, shape.path, ink.shore, 1.1f, 1f)
         }
-        for ((major, shape) in terrain.streets) if (shape.touches(visible) && (major || fine > 0f)) {
-            stroke(canvas, shape.path, ink.street, if (major) 3f else 2f, streetAlpha * if (major) 1f else fine)
+    }
+
+    private fun drawNetwork(canvas: Canvas, visible: RectF, fine: Float) {
+        drawRoutes(canvas, visible, 1f)
+        for (station in layout.stations) {
+            if (riderStop?.point?.distance(station.center)?.let { it < 5f } == true) continue
+            val alpha = if (focused != null || !station.minor) 1f else fine
+            if (alpha > 0f) drawStation(canvas, station, visible, alpha * 1f)
         }
-        if (networkAlpha > 0f) {
-            drawRoutes(canvas, visible, networkAlpha)
-            val bridgeOpacity = (if (focused == null) 1f else 0.4f) * networkAlpha
-            terrain.goldenGate.draw(canvas, visible, paint, if (ink.dark) 0xD9603F else 0xCB4A30, 0x9A3421, 0xE2694D, bridgeOpacity)
-            terrain.bay.draw(canvas, visible, paint, if (ink.dark) 0x8797A0 else 0x94A3AA, 0x6E7E86, 0xB9C5CA, bridgeOpacity)
-            if (visible.contains(442f, 41f)) {
-                paint.ink(ink.geographic, bridgeOpacity)
-                canvas.drawRoundRect(434f, 39f, 446f, 44.5f, 1.5f, 1.5f, paint)
-                canvas.drawCircle(450f, 31f, 2.1f, paint)
-                paint.ink(ink.geographic, bridgeOpacity, 2.4f)
-                canvas.drawLine(450f, 43f, 450f, 31f, paint)
-            }
-            for (station in layout.stations) {
-                if (riderStop?.point?.distance(station.center)?.let { it < 5f } == true) continue
-                val alpha = if (focused != null || !station.minor) 1f else fine
-                if (alpha > 0f) drawStation(canvas, station, visible, alpha * networkAlpha)
-            }
-            for (station in layout.quietStations) if (station.terminal || fine > 0f) drawStation(canvas, station, visible, 0.52f * networkAlpha)
-            if (riderStop != null && focused != null) {
-                dot(canvas, riderStop.point, 7.75f, ink.land, networkAlpha)
-                dot(canvas, riderStop.point, 6.5f, ink.route(focused), networkAlpha)
-                dot(canvas, riderStop.point, 3.4f, ink.stop, networkAlpha)
-            }
+        for (station in layout.quietStations) if (station.terminal || fine > 0f) drawStation(canvas, station, visible, 0.52f * 1f)
+        if (riderStop != null && focused != null) {
+            dot(canvas, riderStop.point, 7.75f, ink.land, 1f)
+            dot(canvas, riderStop.point, 6.5f, ink.route(focused), 1f)
+            dot(canvas, riderStop.point, 3.4f, ink.stop, 1f)
         }
-        if (labelsAlpha > 0f) for (mark in marks(scale)) {
-            if (RectF.intersects(mark.bounds, visible)) mark.draw(canvas, paint, labelsAlpha)
+    }
+
+    private fun drawBridges(canvas: Canvas, visible: RectF) {
+        val bridgeOpacity = (if (focused == null) 1f else 0.4f)
+        terrain.goldenGate.draw(canvas, visible, paint, if (ink.dark) 0xD9603F else 0xCB4A30, 0x9A3421, 0xE2694D, bridgeOpacity)
+        terrain.bay.draw(canvas, visible, paint, if (ink.dark) 0x8797A0 else 0x94A3AA, 0x6E7E86, 0xB9C5CA, bridgeOpacity)
+        if (visible.contains(442f, 41f)) {
+            paint.ink(ink.geographic, bridgeOpacity)
+            canvas.drawRoundRect(434f, 39f, 446f, 44.5f, 1.5f, 1.5f, paint)
+            canvas.drawCircle(450f, 31f, 2.1f, paint)
+            paint.ink(ink.geographic, bridgeOpacity, 2.4f)
+            canvas.drawLine(450f, 43f, 450f, 31f, paint)
         }
     }
 

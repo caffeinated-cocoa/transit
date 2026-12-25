@@ -11,6 +11,10 @@ import kotlin.math.sin
 
 internal val metroIds = setOf("J", "K", "L", "M", "N")
 internal const val WALKING_METRES = 536.0
+private const val DEMO_DENSITY = 4
+/** Demo times read as a bus would take to cover the distance, not as long as the animation does. */
+private const val DEMO_SECONDS_PER_UNIT = 6f
+
 internal fun demoArtworkSpeed(id: String) = 0.75f + abs(id.hashCode() % 11) * 0.04f
 
 internal data class Boarding(val direction: Direction, val stop: PathStop, val away: Double)
@@ -85,7 +89,7 @@ internal class Fleet(
     private data class Call(val time: TrainRun.Call, val metres: Float?)
     private data class Moving(
         val id: String, val track: Track, val direction: Direction?, val metres: Float, val artwork: Float,
-        val destination: String, val arrival: (Boarding) -> Long?,
+        val destination: String, val spare: Boolean = false, val arrival: (Boarding) -> Long?,
     )
     private data class Next(val vehicle: Moving, val pass: Boarding, val score: Float)
     private val byId = tracks.associateBy { it.id }
@@ -148,7 +152,7 @@ internal class Fleet(
             if (focus != null && focus != track.id) continue
             val passes = rider.passes[track.id]
             if (rider.origin == null || (rider.near.isEmpty() && focus == null)) {
-                markers += marker(vehicle, false, null)
+                if (!vehicle.spare) markers += marker(vehicle, false, null)
                 continue
             }
             val direction = vehicle.direction ?: continue
@@ -156,17 +160,18 @@ internal class Fleet(
             if (focus == null && pass.away > WALKING_METRES) continue
             val gap = if (demo) (pass.stop.artwork - vehicle.artwork) * if (direction.forward) 1f else -1f
                 else pass.stop.metres - vehicle.metres
-            if (focus == null && gap < -15f) continue
+            // Demo gaps are in map units, each many metres.
+            val margin = if (demo) 1f else 15f
+            if (focus == null && gap < -margin) continue
             val shared = focus == null && track.id in metroIds && direction.pattern == track.line.inboundPattern
             val slot = if (shared) "platform:${pass.stop.id}" else "${track.id}:${direction.pattern}"
-            val score = if (gap >= -15f) gap else 1_000_000f - gap
+            val score = if (gap >= -margin) gap else 1_000_000f - gap
             if (score < (next[slot]?.score ?: Float.POSITIVE_INFINITY)) next[slot] = Next(vehicle, pass, score)
         }
         for ((_, choice) in next.toSortedMap()) {
             val time = if (choice.score >= 1_000_000f || focus == null) null else {
                 choice.vehicle.arrival(choice.pass)?.takeIf { it >= now - 30_000L }?.let { ((it - now) / 60000L).toInt().coerceAtLeast(0) }
-                    ?: if (demo) (choice.score.coerceAtLeast(0f) /
-                        (demoArtworkSpeed(choice.vehicle.track.id) * 60f)).toInt() else null
+                    ?: if (demo) (choice.score.coerceAtLeast(0f) * DEMO_SECONDS_PER_UNIT / 60f).toInt() else null
             }
             markers += marker(choice.vehicle, true, time)
         }
@@ -181,8 +186,8 @@ internal class Fleet(
             it.track === route.track && it.direction?.pattern == boarding.direction.pattern
         }.mapNotNull { vehicle ->
             val gap = (boarding.stop.artwork - vehicle.artwork) * if (boarding.direction.forward) 1f else -1f
-            if (gap < -15f) null else Arrival(
-                now + (gap.coerceAtLeast(0f) / demoArtworkSpeed(route.track.id) * 1000).toLong(),
+            if (gap < -1f) null else Arrival(
+                now + (gap.coerceAtLeast(0f) * DEMO_SECONDS_PER_UNIT * 1000).toLong(),
                 route.track.line.shortDestination(inbound),
             )
         }.sortedBy { it.time }.take(4).toList()
@@ -205,12 +210,13 @@ internal class Fleet(
         val stagger = (index * 0.618f) % 1f
         val elapsed = if (demoAnimated) (now - demoStarted) / 1000f else 0f
         val leg = length / demoArtworkSpeed(track.id)
-        List(slots) { slot ->
-            val phase = (0.34f + 2 * (slot + stagger) / slots + (elapsed / leg) % 2f) % 2f
+        // With a rider, only the next one shows, so spares between these keep one on its way.
+        List(slots * DEMO_DENSITY) { slot ->
+            val phase = (0.34f + 2 * (slot + stagger) / (slots * DEMO_DENSITY) + (elapsed / leg) % 2f) % 2f
             val forward = phase < 1f
             val artwork = (if (forward) phase else 2f - phase) * length
             val direction = track.directions.firstOrNull { it.forward == forward }
-            Moving("demo:${track.id}:$slot", track, direction, 0f, artwork, direction?.destination.orEmpty()) { null }
+            Moving("demo:${track.id}:$slot", track, direction, 0f, artwork, direction?.destination.orEmpty(), spare = slot % DEMO_DENSITY != 0) { null }
         }
     }
 

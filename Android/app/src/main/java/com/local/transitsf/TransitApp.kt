@@ -8,7 +8,10 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -100,6 +103,7 @@ internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dar
     fun savePlaces(next: List<Place>) { places = next; prefs.savePlaces(next) }
     var seenTip by rememberSaveable { mutableStateOf(prefs.seenTip || preview.demo) }
     var opened by remember { mutableStateOf(false) }
+    var introduced by remember { mutableStateOf(false) }
     var focused by rememberSaveable { mutableStateOf(preview.selected) }
     var editPlaces by rememberSaveable { mutableStateOf(false) }
     var current by remember { mutableStateOf<Geo?>(null) }
@@ -200,25 +204,29 @@ internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dar
     val terrain = remember(data) { MapTerrain(data) }
     val colors = LocalTransitColors.current
     when (page) {
-        Page.INTRO -> {
-            LaunchedEffect(Unit) { delay(3_000); page = Page.CHOOSER; opened = true }
-            Box(Modifier.fillMaxSize().background(colors.backdrop)) {
-                MapSurface(data, terrain, emptyList(), emptyList(), dark, insets = MapInsets(0f, 0f),
-                    opening = 2_850, onSkipOpening = { page = Page.CHOOSER; opened = true })
-                StatusShade(Modifier.fillMaxWidth().align(Alignment.TopCenter))
-            }
-        }
-        Page.CHOOSER, Page.EDIT_LINES -> {
+        Page.INTRO, Page.CHOOSER, Page.EDIT_LINES -> Box(Modifier.fillMaxSize()) {
             val editing = page == Page.EDIT_LINES
-            BackHandler(editing) { page = Page.DASHBOARD }
-            LineChooser(data, terrain, dark, initial = selected, editing = editing, demo = preview.demo,
-                onCancel = { page = Page.DASHBOARD }, onDone = { picked ->
-                    selected = picked
-                    prefs.select(picked)
-                    if (focus?.id !in data.shown(picked).map { it.id }) focused = null
-                    move = null
-                    page = if (editing || prefs.welcomed) Page.DASHBOARD else Page.LOCATION
-                })
+            if (page != Page.INTRO) {
+                BackHandler(editing) { page = Page.DASHBOARD }
+                LineChooser(data, terrain, dark, initial = selected, editing = editing, demo = preview.demo,
+                    arrives = introduced,
+                    onCancel = { page = Page.DASHBOARD }, onDone = { picked ->
+                        selected = picked
+                        prefs.select(picked)
+                        if (focus?.id !in data.shown(picked).map { it.id }) focused = null
+                        move = null
+                        page = if (editing || prefs.welcomed) Page.DASHBOARD else Page.LOCATION
+                    })
+            }
+            // Fades away over the chooser, whose sheet rises beneath it.
+            AnimatedVisibility(page == Page.INTRO, enter = EnterTransition.None, exit = fadeOut(tween(600))) {
+                Box(Modifier.fillMaxSize().background(colors.backdrop)) {
+                    val next = { introduced = true; page = Page.CHOOSER; opened = true }
+                    MapSurface(data, terrain, emptyList(), emptyList(), dark, insets = MapInsets(0f, 0f),
+                        opening = (Pace.first.total * 1000).toLong(), onSkipOpening = next)
+                    StatusShade(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                }
+            }
         }
         Page.LOCATION -> {
             BackHandler { page = Page.CHOOSER }

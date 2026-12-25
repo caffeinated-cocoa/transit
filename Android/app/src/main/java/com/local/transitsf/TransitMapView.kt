@@ -158,7 +158,8 @@ internal class TransitMapView(context: Context) : View(context) {
         this.onSelect = onSelect
         this.onPoint = onPoint
         this.onSkipOpening = onSkipOpening
-        openingRequested = opening
+        // The map may take longer to draw than the launch takes to stop asking for an opening.
+        if (!presented) openingRequested = maxOf(openingRequested, opening)
         val description = if (artwork?.layout?.focused != null) {
             val label = artwork.layout.tracks.first { it.id == artwork.layout.focused }.line.label
             "Transit map, $label" + (artwork.riderStop?.let { ", ${it.name}" } ?: "")
@@ -231,6 +232,7 @@ internal class TransitMapView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(finishIntroduction)
         animation?.cancel()
         fling.forceFinished(true)
         outgoing?.recycle()
@@ -247,25 +249,42 @@ internal class TransitMapView(context: Context) : View(context) {
         }
         val artwork = art
         if (artwork == null || width == 0 || height == 0) {
-            canvas.drawColor(artwork?.ink?.water ?: rgb(0xBCE4F4))
+            if (onSkipOpening == null) canvas.drawColor(artwork?.ink?.water ?: rgb(0xBCE4F4))
             return
         }
         // An AndroidView can be measured after its first update.
         if (!presented) { present(); applyMove() }
         val fraction = if (openingDuration <= 0L) 1f else ((SystemClock.uptimeMillis() - openingStart) / openingDuration.toFloat()).coerceIn(0f, 1f)
+        val pace = if (onSkipOpening != null) Pace.first else Pace.usual
+        val time = fraction * pace.total
+        if (onSkipOpening != null && openingDuration > 0L) {
+            // Starts with the whole city, then moves in as the details arrive.
+            val t = ((time - 1.5f) / 1.9f).coerceIn(0f, 1f)
+            val near = t * t * (3f - 2f * t)
+            scale = min(width / 640f, height / 760f) * (1f + 0.6f * near)
+            translation = Art(width / 2f, height / 2f) - Art(312f + 78f * near, 372f - 12f * near) * scale
+        }
         val visible = RectF(-translation.x / scale, -translation.y / scale,
             (width - translation.x) / scale, (height - translation.y) / scale)
         if (fraction < 1f) {
-            drawArtwork(canvas, artwork, visible, fraction)
+            canvas.save()
+            canvas.translate(translation.x, translation.y)
+            canvas.scale(scale, scale)
+            // Names keep one size throughout, so that none of them jumps as the camera moves.
+            val labels = if (onSkipOpening != null) min(width / 640f, height / 760f) * 1.6f else scale
+            artwork.assemble(canvas, visible, labels / density, pace, time)
+            canvas.restore()
             dirty = true
             postInvalidateOnAnimation()
         } else if (pointer >= 0) {
-            drawArtwork(canvas, artwork, visible, 1f)
+            drawArtwork(canvas, artwork, visible)
             dirty = true
         } else {
             val image = snapshot ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { snapshot = it }
+            // Later changes to the map cross-fade, which they don't while it is opening.
+            if (onSkipOpening == null) openingDuration = 0L
             if (dirty) {
-                drawArtwork(Canvas(image), artwork, visible, 1f)
+                drawArtwork(Canvas(image), artwork, visible)
                 dirty = false
             }
             canvas.drawBitmap(image, 0f, 0f, null)
@@ -293,11 +312,11 @@ internal class TransitMapView(context: Context) : View(context) {
         if (hasWindowFocus) invalidate()
     }
 
-    private fun drawArtwork(canvas: Canvas, artwork: MapArtwork, visible: RectF, fraction: Float) {
+    private fun drawArtwork(canvas: Canvas, artwork: MapArtwork, visible: RectF) {
         canvas.save()
         canvas.translate(translation.x, translation.y)
         canvas.scale(scale, scale)
-        artwork.draw(canvas, visible, scale / density, fraction)
+        artwork.draw(canvas, visible, scale / density)
         canvas.restore()
     }
 
@@ -489,10 +508,15 @@ internal class TransitMapView(context: Context) : View(context) {
     private fun changed() { dirty = true; invalidate() }
     private fun present() {
         openingDuration = if (reduceMotion()) 0 else openingRequested
-        openingStart = SystemClock.uptimeMillis()
         presented = true
         go(CITY, fitCity(), false)
+        // Placing the names takes a moment, which shouldn't come out of the animation.
+        if (openingDuration > 0L) art?.marks(if (onSkipOpening != null) min(width / 640f, height / 760f) * 1.6f / density else scale / density)
+        openingStart = SystemClock.uptimeMillis()
+        // The introduction moves on a moment after it has been seen whole.
+        if (onSkipOpening != null) postDelayed(finishIntroduction, openingDuration + 500)
     }
+    private val finishIntroduction = Runnable { onSkipOpening?.invoke() }
     private fun reduceMotion() = !ValueAnimator.areAnimatorsEnabled() || accessibility?.isTouchExplorationEnabled == true
     private fun openSize() = Art((width - (edge.left + edge.right) * density).coerceAtLeast(1f),
         (height - (edge.top + edge.bottom) * density).coerceAtLeast(1f))

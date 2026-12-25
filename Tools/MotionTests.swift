@@ -384,6 +384,14 @@ struct MotionTests {
         precondition(zip(demo, later).allSatisfy { first, second in
             hypot(first.point.x - second.point.x, first.point.y - second.point.y) <= 1.16
         }, "Demo vehicles should not race across the schematic")
+        // With a rider, something is always still on its way, so nothing is shown leaving the stop.
+        var ridden = Motion(tracks: [track()])
+        let rider = ridden.focus(lat: 0, lon: 0.001)
+        for second in 0..<600 {
+            let next = ridden.markers(at: start.addingTimeInterval(Double(second)), demo: true, focus: rider, selected: "14")
+            precondition(next.count == 2 && next.allSatisfy { $0.minutes != nil },
+                         "Demo vehicles that have passed the rider should not count as next")
+        }
         precondition(motion.markers(at: start, demo: false).isEmpty)
         motion.update([fix("local"), fix("rapid", line: "14R")], at: start)
         let vehicles = motion.markers(at: start, demo: false)

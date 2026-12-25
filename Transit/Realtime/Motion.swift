@@ -12,6 +12,8 @@ struct Motion {
     static let nearby = 536.0, stillNearby = 640.0
     /// Typical speeds including stops, in meters per second.
     private static let paces = ["bus": 3.5, "metro": 6, "bart": 14, "train": 14]
+    private static let demoDensity = 4
+
     /// A vehicle counts as approaching until it is this far past the stop.
     private static let passedMargin = 15.0
     /// How much closer another vehicle must be to take over as the next one.
@@ -159,6 +161,7 @@ struct Motion {
         let route: Int
         let phase: Double
         let secondsPerLeg: Double
+        var spare = false
     }
 
     private struct Train {
@@ -210,10 +213,12 @@ struct Motion {
             // Only the simulation uses this rate; live feed motion is unchanged.
             let speed = 0.75 + Double(seed % 11) * 0.04
             let secondsPerLeg = route.artwork.length / speed
-            for slot in 0..<count {
-                let phase = 2 * (Double(slot) + stagger) / Double(count)
+            // With a rider, only the next one shows, so spares between these keep one on its way.
+            for slot in 0..<(count * Self.demoDensity) {
+                let phase = 2 * (Double(slot) + stagger) / Double(count * Self.demoDensity)
                 demoVehicles.append(DemoVehicle(id: "demo:\(route.line.id):\(slot)", route: index,
-                                                phase: phase, secondsPerLeg: secondsPerLeg))
+                                                phase: phase, secondsPerLeg: secondsPerLeg,
+                                                spare: slot % Self.demoDensity != 0))
             }
         }
         self.routes = routes
@@ -432,6 +437,7 @@ struct Motion {
             var markers: [Marker] = []
             markers.reserveCapacity(demo ? demoVehicles.count : trains.count + ordered.count)
             forEachVehicle(at: date, demo: demo, line: selected) { vehicle in
+                if case .demo(let index) = vehicle.source, demoVehicles[index].spare { return }
                 markers.append(marker(for: vehicle))
             }
             return markers
