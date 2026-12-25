@@ -19,6 +19,7 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
     let enabled: Bool
     private let manager = CLLocationManager()
     private var requested = false
+    private var lastFix: Date?
     private static let optInKey = "transit.useLocation"
 
     enum State {
@@ -34,11 +35,12 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
         authorization = manager.authorizationStatus
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-        manager.distanceFilter = 50
+        manager.distanceFilter = 20
         // Starts from where the phone last knew it was, so that the map needn't change once it opens.
         if optedIn, authorized, let last = manager.location, -last.timestamp.timeIntervalSinceNow < 900, isInSanFrancisco(last.coordinate) {
             point = Schematic.project(lat: last.coordinate.latitude, lon: last.coordinate.longitude)
             coordinate = last.coordinate
+            lastFix = last.timestamp
         }
     }
 
@@ -51,11 +53,16 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
     func resume() {
         guard enabled, optedIn else { return }
         authorization = manager.authorizationStatus
-        if authorized { locate() }
+        if authorized {
+            // The system may already know a newer position from another app.
+            if let cached = manager.location { use(cached) }
+            locate()
+        }
     }
 
     func pause() {
         manager.stopUpdatingLocation()
+        requested = false
     }
 
     /// Asks for permission if needed, otherwise gets a fresh fix and keeps following.
@@ -70,8 +77,10 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
             manager.requestWhenInUseAuthorization()
         case .authorizedAlways, .authorizedWhenInUse:
             if coordinate == nil { state = .locating }
-            // Restarting delivers a fix even if the rider hasn't moved.
+            // A one-shot request refreshes a warm launch even if distance filtering
+            // suppresses continuous updates because the rider has not moved far.
             manager.stopUpdatingLocation()
+            manager.requestLocation()
             manager.startUpdatingLocation()
         case .denied, .restricted:
             lose(.denied)
@@ -91,6 +100,7 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func lose(_ newState: State) {
         point = nil
         coordinate = nil
+        lastFix = nil
         state = newState
     }
 
@@ -101,7 +111,15 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard requested, let location = locations.last else { return }
+        guard requested, let location = locations.max(by: { $0.timestamp < $1.timestamp }) else { return }
+        use(location)
+    }
+
+    private func use(_ location: CLLocation) {
+        guard location.horizontalAccuracy >= 0,
+              -location.timestamp.timeIntervalSinceNow < 900,
+              lastFix.map({ location.timestamp > $0 }) ?? true else { return }
+        lastFix = location.timestamp
         guard isInSanFrancisco(location.coordinate) else {
             lose(.unavailable)
             return
@@ -118,8 +136,8 @@ final class Locator: NSObject, @preconcurrency CLLocationManagerDelegate {
             manager.stopUpdatingLocation()
             lose(.denied)
         } else if coordinate == nil {
-            // Updates keep coming, so a later fix can still succeed.
-            state = .unavailable
+            // A transient GPS failure does not stop continuous updates.
+            state = code == .locationUnknown ? .locating : .unavailable
         }
     }
 }

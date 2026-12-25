@@ -422,10 +422,11 @@ struct Motion {
     }
 
     /// A selected line shows its next vehicle each way for a rider anywhere, or
-    /// all of them without a rider. Otherwise lines within walking distance show
-    /// their next vehicles, and without any, every vehicle shows and none `isNext`.
+    /// all of them without a rider. Otherwise only lines within walking distance
+    /// show their next vehicles. A known rider with no nearby lines sees none.
     func markers(at date: Date, demo: Bool, focus: Focus? = nil, selected: String? = nil) -> [Marker] {
-        guard let focus, selected != nil || !focus.near.isEmpty else {
+        if let focus, selected == nil, focus.near.isEmpty { return [] }
+        guard let focus else {
             var markers: [Marker] = []
             markers.reserveCapacity(demo ? demoVehicles.count : trains.count + ordered.count)
             forEachVehicle(at: date, demo: demo, line: selected) { vehicle in

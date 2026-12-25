@@ -57,6 +57,7 @@ internal class Preview(intent: Intent) {
     val lines = intent.getStringExtra("lines")?.split(',')?.map { it.trim().uppercase() }?.toSet()
         ?: setOf("22", "24", "F", "J", "K", "L", "M", "N", "BART", "CT")
     val animated = demo && intent.getBooleanExtra("animate_demo", false)
+    val opening = demo && intent.getBooleanExtra("opening", false)
     val selected = if (demo) intent.getStringExtra("focus")?.uppercase() else null
     val panel = if (demo) intent.getStringExtra("sheet") else null
     val origin = if (!demo || intent.getStringExtra("location") == "city") null else {

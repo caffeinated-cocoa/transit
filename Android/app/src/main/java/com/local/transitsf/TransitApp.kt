@@ -66,6 +66,10 @@ import java.io.File
 private enum class Page { INTRO, CHOOSER, LOCATION, PLACES, DASHBOARD, EDIT_LINES }
 private val emptyFleet = Fleet()
 private val emptyRider = RiderContext(emptyList(), null)
+private val demoPlaces = listOf(
+    Place("demo-home", "Home", "home", "Alamo Square", Geo(37.7764, -122.4346), "home"),
+    Place("demo-work", "Work", "work", "Ferry Building", Geo(37.7955, -122.3937), "work"),
+)
 
 @Composable
 internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dark: Boolean) {
@@ -91,8 +95,8 @@ internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dar
             else -> Page.INTRO
         })
     }
-    var selected by remember { mutableStateOf(if (preview.demo && preview.screen != "intro") preview.lines else prefs.selection) }
-    var places by remember { mutableStateOf(prefs.places) }
+    var selected by remember { mutableStateOf(if (preview.demo) preview.lines else prefs.selection) }
+    var places by remember { mutableStateOf(if (preview.demo) demoPlaces else prefs.places) }
     fun savePlaces(next: List<Place>) { places = next; prefs.savePlaces(next) }
     var seenTip by rememberSaveable { mutableStateOf(prefs.seenTip || preview.demo) }
     var opened by remember { mutableStateOf(false) }
@@ -239,7 +243,7 @@ internal fun TransitApp(data: MapData, prefs: Preferences, preview: Preview, dar
                 })
         }
         Page.DASHBOARD -> {
-            val opening = if (opened || preview.demo) 0L else 850L
+            val opening = if (opened || (preview.demo && !preview.opening)) 0L else 850L
             LaunchedEffect(Unit) { delay(900); opened = true }
             LaunchedEffect(Unit) {
                 if (preview.demo && focus != null) camera(CameraTarget.LINE)

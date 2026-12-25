@@ -165,14 +165,14 @@ final class MapView: UIView, UIScrollViewDelegate {
         step()
     }
 
-    /// Lines out of walking distance recede, unless that would be all of them.
+    /// Lines out of walking distance recede, even when none is nearby.
     private var quiet: Set<String> {
         guard let content else { return [] }
         let lines = Set(content.tracks.map(\.line.id))
         var near = riderFocus?.near ?? []
         // Until the rider is found, they are most likely where they were.
         if content.locating, let last = UserDefaults.standard.stringArray(forKey: Self.nearKey) { near = lines.intersection(last) }
-        return near.isEmpty ? [] : lines.subtracting(near)
+        return riderFocus != nil || !near.isEmpty ? lines.subtracting(near) : []
     }
 
     /// Where the times of the selected line are for, under the name it has in the panel.

@@ -213,8 +213,10 @@ struct MotionTests {
                      "Without a rider, show the whole selected line")
         precondition(roles(motion.focus(lat: 0, lon: 0.001), selected: "22").isEmpty)
         let distant = motion.focus(lat: 1, lon: 1)
-        precondition(distant.near.isEmpty && roles(distant).count == 5 && roles(distant).values.allSatisfy { !$0 },
-                     "Show every vehicle when no line is near")
+        precondition(distant.near.isEmpty && roles(distant).isEmpty,
+                     "Show no vehicles when the rider is known but no line is near")
+        precondition(roles(distant, selected: "14").count == 2,
+                     "A faraway line still shows its next vehicle each way when selected")
         var pair = Motion(tracks: [track(), distantTrack()])
         pair.update([fix("near", lon: 0.0008), fix("away", line: "99", lat: 0.05, lon: 0.0008)], at: start)
         let here = pair.focus(lat: 0, lon: 0.001)

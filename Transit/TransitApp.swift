@@ -10,7 +10,9 @@ struct TransitApp: App {
     init() {
         let model = TransitModel()
         _model = State(initialValue: model)
-        _locator = State(initialValue: Locator(enabled: !model.preview))
+        // An offline map preview can opt into Core Location for simulator lifecycle tests.
+        let testsLocation = ProcessInfo.processInfo.arguments.contains("-test-location")
+        _locator = State(initialValue: Locator(enabled: !model.preview || testsLocation))
     }
 
     var body: some Scene {
