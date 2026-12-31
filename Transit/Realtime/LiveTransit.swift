@@ -15,6 +15,13 @@ final class LiveTransit {
             case .caltrain: "Caltrain"
             }
         }
+
+        init(_ line: Line) {
+            self = line.mode == "bart" ? .bart : line.mode == "train" ? .caltrain : .muni
+        }
+
+        /// How long an answer's times are good for.
+        var lasts: TimeInterval { self == .muni ? 180 : 420 }
     }
 
     private(set) var motion: Motion
@@ -48,20 +55,17 @@ final class LiveTransit {
     /// Station times from services that have refreshed recently.
     func recentRuns(at date: Date) -> [TrainRun] {
         runs.flatMap { service, runs in
-            updates[service].map { date.timeIntervalSince($0) < 420 } == true ? runs : []
+            updates[service].map { date.timeIntervalSince($0) < service.lasts } == true ? runs : []
         }
     }
 
     static func services(for lines: [Line]) -> [Service] {
-        Service.allCases.filter { service in
-            lines.contains { line in
-                switch service {
-                case .muni: line.mode != "bart" && line.mode != "train"
-                case .bart: line.mode == "bart"
-                case .caltrain: line.mode == "train"
-                }
-            }
-        }
+        Service.allCases.filter { service in lines.contains { Service($0) == service } }
+    }
+
+    /// Whether times may still be on their way: nothing recent has arrived, and nothing has failed.
+    func isLoading(_ service: Service, at date: Date) -> Bool {
+        !demo && failures[service] == nil && updates[service].map { date.timeIntervalSince($0) > service.lasts } ?? true
     }
 
     func show(_ tracks: [Track]) {

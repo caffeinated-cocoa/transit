@@ -47,7 +47,8 @@ struct HomePanel: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 10)) { _ in
+        // Every second, so that minutes turn over along with those on the map.
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
             let now = Date.now
             let rows = rows(at: now)
             ZStack(alignment: .top) {
@@ -60,7 +61,8 @@ struct HomePanel: View {
                         Section {
                             if let rows {
                                 ForEach(rows) { row in
-                                    LineRow(lines: row.lines, title: row.stop, departures: row, selectedLine: selectedLine, now: now) {
+                                    LineRow(lines: row.lines, title: row.stop, departures: row, loading: loading(row, at: now),
+                                            selectedLine: selectedLine, now: now) {
                                         let shrinks = state.level == .large && row.lines.count == 1
                                         pick(row)
                                         // The panel is about to be half as tall. Keep the row in view.
@@ -125,6 +127,11 @@ struct HomePanel: View {
         }
     }
 
+    /// Lines that share a row also share a service.
+    private func loading(_ row: Departures.Row, at now: Date) -> Bool {
+        live.isLoading(LiveTransit.Service(row.lines[0]), at: now)
+    }
+
     /// Nil until there is somewhere to look from.
     private func rows(at now: Date) -> [Departures.Row]? {
         let home = model.places.first { $0.icon == "house.fill" }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
@@ -165,7 +172,7 @@ struct HomePanel: View {
             if rows.isEmpty {
                 titleButton
             } else {
-                NearbyStrip(rows: rows, selectedLine: selectedLine, now: now, onPick: pick)
+                NearbyStrip(rows: rows, selectedLine: selectedLine, now: now, loading: { loading($0, at: now) }, onPick: pick)
                     .padding(.leading, 22)
                     .accessibilityElement(children: .contain)
                     .accessibilityAction(named: "Expand") { state.level = .medium }

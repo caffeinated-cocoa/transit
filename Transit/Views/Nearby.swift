@@ -5,6 +5,7 @@ struct LineRow: View {
     let lines: [Line]
     let title: String
     let departures: Departures.Row?
+    var loading = false
     let selectedLine: String?
     let now: Date
     let action: () -> Void
@@ -29,9 +30,6 @@ struct LineRow: View {
                         .font(.subheadline)
                         .monospacedDigit()
                         .lineLimit(1)
-                        // Digits can get stuck halfway through a change.
-                        .contentTransition(.identity)
-                        .transaction { $0.animation = nil }
                     }
                 }
             }
@@ -56,9 +54,17 @@ struct LineRow: View {
             Text("\(Text(branch.line.map { "\($0) " } ?? "").fontWeight(.semibold))\(branch.destination)")
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            (minutes.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
-                .layoutPriority(1)
-                .accessibilityLabel(minutes.isEmpty ? "no times" : minutes.map(spokenMinutes).joined(separator: ", "))
+            if minutes.isEmpty && loading {
+                LoadingTime(sample: "00, 00 min")
+                    .layoutPriority(1)
+            } else {
+                (minutes.isEmpty ? Text("–").foregroundStyle(.tertiary) : list)
+                    .layoutPriority(1)
+                    // Digits can get stuck halfway through a change.
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .accessibilityLabel(minutes.isEmpty ? "no times" : minutes.map(spokenMinutes).joined(separator: ", "))
+            }
         }
     }
 }
@@ -76,6 +82,7 @@ struct NearbyStrip: View {
     let rows: [Departures.Row]
     let selectedLine: String?
     let now: Date
+    let loading: (Departures.Row) -> Bool
     let onPick: (Departures.Row) -> Void
 
     var body: some View {
@@ -119,8 +126,8 @@ struct NearbyStrip: View {
                 LineBadges(lines: row.lines, selected: selectedLine, compact: true)
                     .frame(height: 28)
                     .padding(.bottom, 4)
-                time(row.inbound, spoken: "Inbound")
-                time(row.outbound, spoken: "Outbound")
+                time(row.inbound, loading: loading(row), spoken: "Inbound")
+                time(row.outbound, loading: loading(row), spoken: "Outbound")
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
@@ -133,25 +140,49 @@ struct NearbyStrip: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func time(_ departures: [Departures.Departure], spoken: String) -> some View {
+    @ViewBuilder private func time(_ departures: [Departures.Departure], loading: Bool, spoken: String) -> some View {
         let minutes = departures.first { $0.time > now }?.minutes(from: now)
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
-            // Room for two digits, so that every "min" lines up.
-            Text("00").hidden().overlay(alignment: .trailing) {
-                Text(minutes.map { $0 == 0 ? "<1" : "\($0)" } ?? "–")
-                    .fixedSize()
-                    .foregroundStyle(minutes == nil ? .tertiary : .primary)
+        if minutes == nil && loading {
+            LoadingTime(sample: "00 min")
+                .font(.subheadline.weight(.semibold))
+                .frame(height: Self.timeHeight)
+                .accessibilityLabel("\(spoken), loading")
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                // Room for two digits, so that every "min" lines up.
+                Text("00").hidden().overlay(alignment: .trailing) {
+                    Text(minutes.map { $0 == 0 ? "<1" : "\($0)" } ?? "–")
+                        .fixedSize()
+                        .foregroundStyle(minutes == nil ? .tertiary : .primary)
+                }
+                if minutes != nil {
+                    Text("min").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            if minutes != nil {
-                Text("min").font(.caption).foregroundStyle(.secondary)
-            }
+            .font(.subheadline.weight(.semibold))
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .frame(height: Self.timeHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(spoken), \(minutes.map(spokenMinutes) ?? "no times")")
         }
-        .font(.subheadline.weight(.semibold))
-        .monospacedDigit()
-        .contentTransition(.numericText())
-        .frame(height: Self.timeHeight)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(spoken), \(minutes.map(spokenMinutes) ?? "no times")")
+    }
+}
+
+/// Stands in for a time that is still on its way, pulsing gently.
+private struct LoadingTime: View {
+    /// Sets how wide the placeholder is.
+    let sample: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(sample)
+            .monospacedDigit()
+            .redacted(reason: .placeholder)
+            .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.35]) { content, opacity in
+                content.opacity(opacity)
+            } animation: { _ in .easeInOut(duration: 0.8) }
+            .accessibilityLabel("loading")
     }
 }
 

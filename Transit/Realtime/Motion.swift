@@ -152,8 +152,8 @@ struct Motion {
         let meters: Double
         let path: MotionTrajectory
         let destination: String
-        let predictions: [String: Date]
-        let estimates: [String: Date]
+        var predictions: [String: Date]
+        var estimates: [String: Date]
     }
 
     private struct DemoVehicle {
@@ -238,7 +238,14 @@ struct Motion {
 
             let id = "\(line):\(observation.id)"
             let old = fixes[id]
-            if let old, old.timestamp >= observation.timestamp { continue }
+            if let old, old.timestamp >= observation.timestamp {
+                // Times can change while a vehicle's report of where it is doesn't.
+                if old.timestamp == observation.timestamp {
+                    fixes[id]?.predictions = observation.predictions
+                    fixes[id]?.estimates = observation.estimates
+                }
+                continue
+            }
             let route = routes[routeIndex]
             guard let match = Self.match(observation, route: route, previous: old) else { continue }
             let direction = route.directions[match.direction]

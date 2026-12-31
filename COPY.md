@@ -47,7 +47,7 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 ## Location and departures
 
 - Nearby · Near Home
-- Collapsed: Inbound · Outbound · [4] min · <1 min · – (spoken: Inbound, Outbound, [4] minutes, less than 1 minute, no times)
+- Collapsed: Inbound · Outbound · [4] min · <1 min · – (spoken: Inbound, Outbound, [4] minutes, less than 1 minute, loading, no times)
 - Expanded: [Downtown] [4, 12] min. K, L and M get a line each when they part ways: K [Balboa Park] · L [SF Zoo]. Tapping them gives each a row of its own. BART and Caltrain get one for each place their trains end: Antioch · Bay Point · Berryessa · Daly City · Dublin · Millbrae · Richmond · SFO/Millbrae · San Jose · Gilroy
 - Short destinations, inbound / outbound: BART East Bay / Daly City · Caltrain San Francisco / Peninsula · J, K, M Downtown / Balboa Park · L Downtown / SF Zoo · N Caltrain / Ocean Beach · T Chinatown / Sunnydale · F Wharf / Castro · 22 Marina / Mission Bay · 24 Pac Heights / Bayview · the rest are in `Destinations.swift`
 - Use Current Location · Locating…
