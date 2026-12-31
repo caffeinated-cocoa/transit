@@ -16,8 +16,18 @@ xcuserdata/
 *.ipa
 *.dSYM/
 
-# Optional local credentials
+# Local credentials and signing
 Config/Secrets.xcconfig
+.env
+.env.*
+*.p12
+*.p8
+*.pem
+*.cer
+*.mobileprovision
+*.keystore
+*.jks
+keystore.properties
 
 # Android local configuration and build products
 Android/.gradle/

@@ -7,7 +7,7 @@ Build an iPhone-sized, playful transit diagram for riders who already know San F
 - Astra coordinates, reviews visual results and integrates. Balance delegated usage roughly evenly across OpenAI and Anthropic over the project. On OpenAI use Sol for difficult coding and Luna for other tasks. On Anthropic use Sonnet 5.6 for most coding and Haiku 5.5 for simple tasks. Verify the model versions in the catalog before using a moving alias. The whole project's cost target is $100. Avoid unbounded retries and ask before expanding the provider list.
 - Give each worker exclusive ownership of a small set of files and explicit acceptance criteria. Keep only one owner for Xcode configuration and one simulator driver at a time. Use separate build directories for concurrent tests.
 - Before changing shared interfaces, coordinate with their consumers. Report changed files, tests run and open questions. Check in with the owner on substantial design and architecture decisions.
-- Private local repository. No publishing or hosted backend. Keep personal addresses, secrets and raw feed downloads out of commits and screenshots. Use demo launches for visual testing.
+- No hosted backend. The repository is meant to be publishable: keep personal addresses, secrets and raw feed downloads out of commits and screenshots. Use demo launches for visual testing.
 
 ## Interfaces
 

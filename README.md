@@ -1,6 +1,6 @@
 # Transit · San Francisco
 
-A personal transit map for iPhone and Android. For iPhone, open `Transit.xcodeproj` in Xcode 27 and run the **Transit** scheme. Choose your signing team for a physical phone. No hosted backend.
+A personal transit map for iPhone and Android. For iPhone, open `Transit.xcodeproj` in Xcode 27 and run the **Transit** scheme. For a physical phone, set your signing team in `Config/Secrets.xcconfig` (see the example file). No hosted backend.
 
 On first launch, choose lines, then allow your location and add places if you like. The map opens on the whole city. Pinch or double-tap to zoom and drag to explore. The location button moves in to where you are.
 
@@ -52,4 +52,6 @@ For live service, the Android build reads the local, gitignored `Config/Secrets.
 
 Android has locally saved line choices and places, permission-based location, address search through the device’s geocoder, map pan/zoom, Nearby and line focus. Screens and visual behavior should be checked on the emulator against `Gallery/`; differences from the iPhone edition remain possible, particularly Android-native typography and system controls. This port has not been tested on a physical phone.
 
-For a local handoff, `Gallery/Transit SF Android Demo.apk` is keyless and always shows simulated service. `Gallery/Transit SF Android Friend.apk` contains the owner's 511 token and must be shared privately; the token and its request limit are shared with the iPhone installation. On the friend's phone, open the APK and confirm Android's one-time **Allow installs from this source** prompt. `Gallery/Transit SF Android.mp4` is an emulator-recorded, caption-free walkthrough.
+## License
+
+The code is under the [MIT License](LICENSE). Transit, park and address data belong to their providers and keep their own terms; see [`Transit/Resources/Notices.txt`](Transit/Resources/Notices.txt).
