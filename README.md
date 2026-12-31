@@ -1,5 +1,14 @@
 # Transit · San Francisco
 
+<p>
+  <img src="docs/map.png" width="24%" alt="A personal map of a few favorite lines, with home and work pinned">
+  <img src="docs/line.png" width="24%" alt="The N in focus, with the next train each way">
+  <img src="docs/nearby.png" width="24%" alt="Departures from the closest stop on each line">
+  <img src="docs/dark.png" width="24%" alt="The same map in dark mode">
+</p>
+
+*iPhone, with sample vehicles and times. [Watch the demo video](docs/demo.mp4) (1080p, 60 fps).*
+
 A personal transit map for iPhone and Android. For iPhone, open `Transit.xcodeproj` in Xcode 27 and run the **Transit** scheme. For a physical phone, set your signing team in `Config/Secrets.xcconfig` (see the example file). No hosted backend.
 
 On first launch, choose lines, then allow your location and add places if you like. The map opens on the whole city. Pinch or double-tap to zoom and drag to explore. The location button moves in to where you are.
