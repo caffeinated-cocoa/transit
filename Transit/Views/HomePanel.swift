@@ -80,6 +80,12 @@ struct HomePanel: View {
                                     }
                                 }
                             }
+                        } header: {
+                            if !live.demo && DataCredit.credits511(services) {
+                                Link("Data provided by 511.org", destination: URL(string: "https://www.511.org")!)
+                                    .font(.caption)
+                                    .textCase(nil)
+                            }
                         }
                         Section { settings }
                     }

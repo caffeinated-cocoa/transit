@@ -7,7 +7,7 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 - Choose Lines / Choose the lines you ride most frequently to see them on your personalized transit map. / Search Lines · ✓ (spoken: Next)
 - See What’s Nearby / Transit SF uses your location to show nearby stops and the next buses and trains. / Your location stays on your iPhone. / Continue
 - iOS permission: Your location is used to show nearby stops and the next buses and trains.
-- Add Places / See home, work, and the places you visit most on your map. / Addresses are found using Apple Maps. Your places are stored only on your iPhone. / Continue · Set Up Later
+- Add Places / See home, work, and the places you visit most on your map. / Addresses are found using Apple Maps. Your places are saved on your iPhone and in its backups. / Continue · Set Up Later
 - Home · Work · Add · Add Place · Add from Contacts…
 - Finding Addresses… / [Home / Work / Home and Work] added.
 - This contact doesn’t have a home or work address.
@@ -46,6 +46,7 @@ Working name: **Transit SF**. Brackets stand for changing values. Route, destina
 
 ## Location and departures
 
+- Under the map and at the top of the departures, with live Muni or Caltrain: Data provided by 511.org (opens 511.org). Without a key: Demo
 - Nearby · Near Home
 - Collapsed: Inbound · Outbound · [4] min · <1 min · – (spoken: Inbound, Outbound, [4] minutes, less than 1 minute, loading, no times)
 - Expanded: [Downtown] [4, 12] min. K, L and M get a line each when they part ways: K [Balboa Park] · L [SF Zoo]. Tapping them gives each a row of its own. BART and Caltrain get one for each place their trains end: Antioch · Bay Point · Berryessa · Daly City · Dublin · Millbrae · Richmond · SFO/Millbrae · San Jose · Gilroy

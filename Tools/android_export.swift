@@ -28,6 +28,8 @@ enum AndroidExport {
         let shared = SharedCorridor.layout(on: tracks).corridors
         let document: [String: Any] = [
             "version": 1,
+            // The artwork is derived from transit data, so its terms travel with it.
+            "notice": try String(contentsOfFile: "Transit/Resources/Notices.txt", encoding: .utf8),
             "tracks": tracks.map(track),
             "solo14R": variants.map(track),
             "projection": Schematic.androidProjection,

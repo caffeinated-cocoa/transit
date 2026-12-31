@@ -29,7 +29,9 @@ BART and Caltrain are placed between stations from their predicted station times
 
 BART is one selectable SF corridor, showing all services on that segment rather than filtering by line color. Train positions are approximate; they are not GPS fixes.
 
-Line choices and places stay on this device. Address search uses Apple Maps. Optional location is held in memory. The map is a diagram; it intentionally simplifies route variations, distances and the positions of saved places.
+Line choices and places are saved on the device; on iPhone, they are included in its backups. Address search uses Apple Maps. Optional location is held in memory. The map is a diagram; it intentionally simplifies route variations, distances and the positions of saved places.
+
+If you release an app that uses 511 data, their [agreement](https://511.org/media/6658/show) asks you to show "Data provided by 511.org" with a link, as this app does, and to send them documentation within 30 days of launch.
 
 ## Development
 
@@ -63,4 +65,4 @@ Android has locally saved line choices and places, permission-based location, ad
 
 ## License
 
-The code is under the [MIT License](LICENSE). Transit, park and address data belong to their providers and keep their own terms; see [`Transit/Resources/Notices.txt`](Transit/Resources/Notices.txt).
+The code is under the [MIT License](LICENSE), except for the Gradle wrapper (`Android/gradlew`, `Android/gradlew.bat` and `Android/gradle/wrapper/`), which is Gradle's and under the Apache License 2.0. Transit, park and address data belong to their providers and keep their own terms; see [`Transit/Resources/Notices.txt`](Transit/Resources/Notices.txt).

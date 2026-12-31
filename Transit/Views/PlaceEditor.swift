@@ -80,7 +80,7 @@ private extension Place {
 
 /// Home, Work and anywhere else, as rows of a list. Setup and Edit Places share them.
 struct PlaceRows: View {
-    static let privacy = "Addresses are found using Apple Maps. Your places are stored only on your iPhone."
+    static let privacy = "Addresses are found using Apple Maps. Your places are saved on your iPhone and in its backups."
 
     @Binding var places: [Place]
     @Binding var sheet: PlaceSheet?

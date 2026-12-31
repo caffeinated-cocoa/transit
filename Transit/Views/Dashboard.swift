@@ -91,6 +91,14 @@ struct Dashboard: View {
                 AbovePanel(state: panel, resting: card ? nil : rowHeight, limit: screen * 0.6) { locationButton }
                     .padding(.trailing, 16)
             }
+            // Beside the location button. The open panel carries its own credit.
+            .overlay(alignment: .bottomLeading) {
+                AbovePanel(state: panel, resting: card ? nil : rowHeight, limit: screen * 0.6) {
+                    DataCredit(demo: live.demo, services: services)
+                        .opacity(card || panel.level == .collapsed ? 1 : 0)
+                }
+                .padding(.leading, card ? cardWidth + 24 : 16)
+            }
             .overlay(alignment: .bottomLeading) {
                 if card {
                     landscapeCard(height: geometry.size.height)
@@ -288,6 +296,32 @@ private struct AbovePanel<Content: View>: View {
             .padding(.bottom, min(height, limit) + 12)
             .opacity(height > limit ? 0 : 1)
             .animation(.easeOut(duration: 0.15), value: height > limit)
+    }
+}
+
+/// Says where the live data comes from, next to where it shows, or that there is none.
+/// 511's terms require the credit and its link.
+struct DataCredit: View {
+    let demo: Bool
+    let services: [LiveTransit.Service]
+
+    /// BART has its own feed.
+    static func credits511(_ services: [LiveTransit.Service]) -> Bool { services.contains { $0 != .bart } }
+
+    var body: some View {
+        Group {
+            if demo {
+                Text("Demo").foregroundStyle(.secondary)
+            } else if Self.credits511(services) {
+                Link("Data provided by 511.org", destination: URL(string: "https://www.511.org")!)
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: Capsule())
+        .opacity(demo || Self.credits511(services) ? 1 : 0)
     }
 }
 

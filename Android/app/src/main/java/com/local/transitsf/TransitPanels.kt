@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -287,6 +288,9 @@ internal fun NearbyPanel(
                 PillButton("Edit Places", Modifier.weight(1f), icon = "pin", action = onEditPlaces)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 15.dp)) {
+                if (!realtime.demo && credits511(tracks.services())) item {
+                    DataCredit(Modifier.padding(start = 10.dp, bottom = 8.dp))
+                }
                 if (shown.isNotEmpty()) {
                     items(shown, key = { it.id }) { row ->
                         val index = shown.indexOf(row)
@@ -321,6 +325,19 @@ internal fun NearbyPanel(
             }
         }
     }
+}
+
+/** 511's terms require this credit and its link wherever its data shows. BART has its own feed. */
+internal fun credits511(services: Set<Service>) = services.any { it != Service.BART }
+
+@Composable
+internal fun DataCredit(modifier: Modifier = Modifier) {
+    val colors = LocalTransitColors.current
+    val links = LocalUriHandler.current
+    Text("Data provided by 511.org", modifier.clip(CircleShape).background(colors.glass)
+        .clickable(role = Role.Button) { links.openUri("https://www.511.org") }
+        .padding(horizontal = 9.dp, vertical = 5.dp),
+        color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable

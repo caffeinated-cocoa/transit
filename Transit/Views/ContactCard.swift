@@ -49,8 +49,13 @@ struct ContactCardButton: View {
         let work = addresses.first { $0.label == CNLabelWork }
         let wanted = [("Home", "house.fill", home?.value), ("Work", "briefcase.fill", work?.value)]
             .compactMap { name, icon, address in
-                address.map { (name: name, icon: icon, address: CNPostalAddressFormatter.string(from: $0, style: .mailingAddress)
-                    .replacingOccurrences(of: "\n", with: ", ")) }
+                address.map { value in
+                    // Apartment numbers stay on the phone, so take them out before the lookup.
+                    let plain = value.mutableCopy() as! CNMutablePostalAddress
+                    plain.street = streetAddress(plain.street)
+                    return (name: name, icon: icon, address: CNPostalAddressFormatter.string(from: plain, style: .mailingAddress)
+                        .replacingOccurrences(of: "\n", with: ", "))
+                }
             }
         guard !wanted.isEmpty else {
             message = "This contact doesn’t have a home or work address."

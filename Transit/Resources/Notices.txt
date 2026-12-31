@@ -36,8 +36,13 @@ merchantability or fitness for a particular purpose, and assumes no
 responsibility for anyone's use of the information.”
 
 BART: https://www.bart.gov/dev/schedules/google_transit.zip
+Terms: https://www.bart.gov/dla
 Caltrain: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip
+Terms: https://www.caltrain.com/developer-resources
 Muni and regional transit information attribution: 511.org.
+
+These notices cover network.json and the Android map artwork drawn from it,
+schematic.json.
 
 The generated network is a derived, simplified selection of GTFS routes,
 stops, and shapes. Refer to each source provider's terms for reuse conditions.

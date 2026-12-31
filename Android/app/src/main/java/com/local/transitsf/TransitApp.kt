@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -373,6 +375,10 @@ private fun Dashboard(
                 .clip(CircleShape).background(colors.glass).padding(horizontal = 8.dp, vertical = 4.dp),
                 color = colors.secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
+        if (!demo && credits511(tracks.services()) && (panel == 0 || landscape)) {
+            DataCredit(Modifier.align(Alignment.BottomStart).padding(start = leading + 17.dp,
+                bottom = if (landscape) bottom + 13.dp else sheetHeight + 10.dp))
+        }
         if (panel < 2 || landscape) RoundButton(if (location != null) "location" else "locationOutline",
             "Current Location", Modifier.align(Alignment.BottomEnd).padding(end = 17.dp,
                 bottom = if (landscape) bottom + 13.dp else sheetHeight + 10.dp), action = onLocate)
@@ -387,10 +393,12 @@ private fun Dashboard(
             onLocate = onLocate, onEditLines = onEditLines, onEditPlaces = onEditPlaces,
             onDialog = { dialog = it })
     }
+    val context = LocalContext.current
     dialog?.let {
         val details = if (it == "Transit Data") dataStatus(realtime, tracks.services(), now, detailed = true)
-            else "Muni locations and predictions are provided by 511. BART and Caltrain locations are estimated from station times. Park outlines are from DataSF."
+            else remember { context.assets.open("Notices.txt").bufferedReader().use { file -> file.readText() } }
         AlertDialog(onDismissRequest = { dialog = null }, title = { Text(it) },
-            text = { Text(details) }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
+            text = { Text(details, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
     }
 }
