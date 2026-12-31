@@ -1,9 +1,9 @@
 # Transit
 
-A playful map of San Francisco transit, with just the lines you ride, for iPhone and Android.
+A hand-drawn map of your favorite transit lines.
 
 <p>
-  <img src="docs/map.png" width="24%" alt="A personal map of a few favorite lines, with home and work pinned">
+  <img src="docs/map.png" width="24%" alt="A personal map of a few favorite lines, with home, work and the next vehicles">
   <img src="docs/line.png" width="24%" alt="The N in focus, with the next train each way">
   <img src="docs/nearby.png" width="24%" alt="Departures from the closest stop on each line">
   <img src="docs/dark.png" width="24%" alt="The same map in dark mode">
