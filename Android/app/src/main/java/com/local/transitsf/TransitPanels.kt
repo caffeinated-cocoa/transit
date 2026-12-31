@@ -254,6 +254,7 @@ internal fun NearbyPanel(
     val colors = LocalTransitColors.current
     val title = if (atHome) "Near Home" else "Nearby"
     val nearby = rider.rows
+    val credit = !realtime.demo && credits511(tracks.services())
     var split by rememberSaveable { mutableStateOf("") }
     val spread = split.split(',').toSet()
     fun pick(row: NearbyRow) {
@@ -272,12 +273,14 @@ internal fun NearbyPanel(
         .border(0.65.dp, colors.rim, glassShape)) {
         SheetHandle(panel != 0, onClick = { onPanel(if (panel == 0) 1 else 0) },
             onDrag = { direction -> onPanel((panel + if (direction < 0) 1 else -1).coerceIn(0, 2)) })
-        if (panel == 0 && nearby.isNotEmpty()) {
-            NearbyStrip(shown, fleet, now, focused, ::pick)
-        } else if (panel == 0) {
-            Box(Modifier.fillMaxWidth().weight(1f).clickable(onClick = { onPanel(1) }).padding(bottom = bottom),
-                contentAlignment = Alignment.Center) {
-                PanelTitle(title, realtime, tracks.services(), now)
+        if (panel == 0) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (nearby.isNotEmpty()) NearbyStrip(shown, fleet, now, focused, ::pick)
+                else Box(Modifier.fillMaxSize().clickable(onClick = { onPanel(1) }).padding(bottom = bottom),
+                    contentAlignment = Alignment.Center) {
+                    PanelTitle(title, realtime, tracks.services(), now)
+                }
+                if (credit) DataCredit(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
             }
         } else {
             Box(Modifier.fillMaxWidth().heightIn(min = 26.dp).clickable { onPanel(0) },
@@ -288,9 +291,6 @@ internal fun NearbyPanel(
                 PillButton("Edit Places", Modifier.weight(1f), icon = "pin", action = onEditPlaces)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 15.dp)) {
-                if (!realtime.demo && credits511(tracks.services())) item {
-                    DataCredit(Modifier.padding(start = 10.dp, bottom = 8.dp))
-                }
                 if (shown.isNotEmpty()) {
                     items(shown, key = { it.id }) { row ->
                         val index = shown.indexOf(row)
@@ -320,6 +320,7 @@ internal fun NearbyPanel(
                     SettingsRow("Legal Notices", "info", rowShape(0, 2)) { onDialog("Legal Notices") }
                     Box(Modifier.fillMaxWidth().background(colors.group)) { Hairline(start = 18.dp, end = 18.dp) }
                     SettingsRow("Transit Data", "signal", rowShape(1, 2), detail = dataStatus(realtime, tracks.services(), now)) { onDialog("Transit Data") }
+                    if (credit) Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) { DataCredit() }
                     Spacer(Modifier.height(bottom + 12.dp))
                 }
             }
@@ -334,10 +335,10 @@ internal fun credits511(services: Set<Service>) = services.any { it != Service.B
 internal fun DataCredit(modifier: Modifier = Modifier) {
     val colors = LocalTransitColors.current
     val links = LocalUriHandler.current
-    Text("Data provided by 511.org", modifier.clip(CircleShape).background(colors.glass)
+    Text("Data provided by 511.org", modifier.clip(CircleShape)
         .clickable(role = Role.Button) { links.openUri("https://www.511.org") }
-        .padding(horizontal = 9.dp, vertical = 5.dp),
-        color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        .padding(horizontal = 9.dp, vertical = 2.dp),
+        color = colors.secondary, fontSize = 10.sp)
 }
 
 @Composable

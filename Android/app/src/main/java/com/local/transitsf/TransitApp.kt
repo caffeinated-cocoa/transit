@@ -375,10 +375,6 @@ private fun Dashboard(
                 .clip(CircleShape).background(colors.glass).padding(horizontal = 8.dp, vertical = 4.dp),
                 color = colors.secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (!demo && credits511(tracks.services()) && (panel == 0 || landscape)) {
-            DataCredit(Modifier.align(Alignment.BottomStart).padding(start = leading + 17.dp,
-                bottom = if (landscape) bottom + 13.dp else sheetHeight + 10.dp))
-        }
         if (panel < 2 || landscape) RoundButton(if (location != null) "location" else "locationOutline",
             "Current Location", Modifier.align(Alignment.BottomEnd).padding(end = 17.dp,
                 bottom = if (landscape) bottom + 13.dp else sheetHeight + 10.dp), action = onLocate)

@@ -80,14 +80,10 @@ struct HomePanel: View {
                                     }
                                 }
                             }
-                        } header: {
-                            if !live.demo && DataCredit.credits511(services) {
-                                Link("Data provided by 511.org", destination: URL(string: "https://www.511.org")!)
-                                    .font(.caption)
-                                    .textCase(nil)
-                            }
                         }
-                        Section { settings }
+                        Section { settings } footer: {
+                            if credits511 { credit.frame(maxWidth: .infinity) }
+                        }
                     }
                     .listStyle(.insetGrouped)
                     .contentMargins(.top, 4, for: .scrollContent)
@@ -188,6 +184,20 @@ struct HomePanel: View {
         // Optically centered below the grabber.
         .padding(.top, 10)
         .frame(height: rowHeight)
+        .overlay(alignment: .bottom) {
+            // In the room the panel has below its rows, above the home indicator.
+            if credits511 { credit.offset(y: 12) }
+        }
+    }
+
+    /// 511's terms require its credit and link near its data. BART has its own feed.
+    private var credits511: Bool { !live.demo && services.contains { $0 != .bart } }
+
+    private var credit: some View {
+        Link("Data provided by 511.org", destination: URL(string: "https://www.511.org")!)
+            .font(.caption2)
+            .tint(.secondary)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     /// Lines that share a platform spread out first, to pick one of them.
